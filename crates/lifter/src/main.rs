@@ -1225,7 +1225,8 @@ fn wreg(r: Register, v: &str) -> String {
 fn ea32(i: &Instruction) -> String {
     let (b, x, d) = (i.memory_base(), i.memory_index(), i.memory_displacement64());
     let a16 = b.size() == 2 || x.size() == 2; // 16-bit addressing (prefix 67h): the sum wraps at 64 KiB
-    let seg = if DOS.with(|d| d.get()) { dos_seg(i) } else { match i.segment_prefix() {
+    // (a DOS app's LEA: an offset, no segment's base, whatever DS-based code adds to its memory operands)
+    let seg = if DOS.with(|d| d.get()) { if i.mnemonic() == Mnemonic::Lea { "" } else { dos_seg(i) } } else { match i.segment_prefix() {
         Register::FS => "c->fs_base",
         Register::GS => "c->gs_base",
         _ => "",
