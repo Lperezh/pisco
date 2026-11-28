@@ -93,10 +93,10 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   };
   if (q.get('state_url')) await fetched(new URL(q.get('state_url'), location.href).href, q.get('state_url')).catch((e) => say(`${q.get('state_url')}: ${e.message}`, 'bad'));
   else if (q.get('pull') === '1') await fetched(`/state/${plainName}`, `the server's ${plainName}`).catch((e) => say(`pull: ${e.message}`, 'bad'));
-  once(['state_url', 'pull', 'fresh', 'at', 'turso_token']);   // (a reload goes on from the file's newest snapshot)
+  once(['state_url', 'pull', 'fresh', 'at', 'turso_token', 'tp']);   // (a reload goes on from the file's newest snapshot)
   let t = performance.now(), db = await connect(), afs = await open(db);
   if (turso) { const tp = performance.now(); await db.pull(); const st = await db.stats().catch(() => null); say(`pulled from ${turso}`);
-    if (q.get('room') && q.get('at')) times.fetched = { ms: performance.now() - tp, bytes: st?.networkReceivedBytes || 0 }; }   // (a teleport's: its numbers)
+    if (q.get('tp') === '1') times.fetched = { ms: performance.now() - tp, bytes: st?.networkReceivedBytes || 0 }; }   // (a teleport's: its numbers)
   if (incomingBytes) { await importBytes(afs, incomingBytes, say); await db.push(); incomingBytes = null; }
   times.opened = performance.now() - t;
   const checkpoint = () => (turso ? db.checkpoint() : db.exec('PRAGMA wal_checkpoint(TRUNCATE)'));

@@ -47,6 +47,7 @@ export function startTeleport(s) {
     if (q.get('image')) u.searchParams.set('image', new URL(q.get('image'), location.href).href);
     // (the machine in a file of its own there, pisco-<name>-<room>.db: a tab of this browser can open it beside this one)
     u.searchParams.set('room', room); u.searchParams.set('state', `${q.get('state') || s.file.replace(/^pisco-|(\.[0-9a-f]{6})?\.db$/g, '')}-${room}`);
+    u.searchParams.set('tp', '1');   // (a teleport: its numbers on screen there)
     if (turso) u.searchParams.set('at', snapshot); else u.searchParams.set('state_url', new URL(`/state/${roomDb()}`, location.href).href);
     return u.href;
   };
@@ -87,7 +88,7 @@ export function startTeleport(s) {
     poll(async () => {
       const l = await read();
       // (at: the snapshot handed over; none: where the machine is, its newest snapshot)
-      const go = (at) => leave({ room, ...(at ? { at } : {}), ...(turso ? {} : { state_url: new URL(`/state/${roomDb()}`, location.href).href }) });
+      const go = (at) => leave({ room, tp: '1', ...(at ? { at } : {}), ...(turso ? {} : { state_url: new URL(`/state/${roomDb()}`, location.href).href }) });
       if (l?.holder === device) go(l.snapshot);
       else if (performance.now() - t > 15000) { await update(() => ({ holder: device, holderHost: host, want: null, click: Date.now(), arrived: null })); go(null); }   // (no answer: taken from the last state it kept)
     });
