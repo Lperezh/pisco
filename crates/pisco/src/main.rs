@@ -123,7 +123,7 @@ fn run(root: &Path, a: &Args) -> R<()> {
 /// `pisco state <file>`: what a machine's state file holds (tools/state.mjs): its image, its snapshots as a tree
 fn state_cmd(root: &Path, a: &Args) -> R<()> {
     let Some(file) = a.pos.first() else { usage() };
-    let st = Command::new("node").arg(root.join("tools/state.mjs")).arg(file).args(a.flag("json").then_some("--json")).status().map_err(|e| format!("node: {e}"))?;
+    let st = Command::new("node").arg(root.join("tools/state.mjs")).arg("tree").arg(file).args(a.flag("json").then_some("--json")).status().map_err(|e| format!("node: {e}"))?;
     std::process::exit(st.code().unwrap_or(1));
 }
 
