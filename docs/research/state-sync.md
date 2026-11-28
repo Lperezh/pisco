@@ -27,6 +27,9 @@ file's format became so that two devices can both go on from one snapshot.
 - **The format now numbers every row by what it is**: a file's inode and directory entry by the hash of its path (the
   same chunk on two devices is the same row, written alike), a log row at random. Two devices' snapshots from one
   parent are two branches, both kept. The snapshots are a tree by their parents; its leaves are the branches.
+- **The file stays portable.** A replica exports to one plain `.db` (sync's three tables dropped, its side files left
+  behind) that SQLite, AgentFS's CLI, Node and the page open with no account and no network; a plain `.db` imports
+  back into a replica. `tests/run.sh sync` makes the round trip: server, plain file, a snapshot offline, server.
 - **Only what changed moves.** A second snapshot with 3 of 64 chunks changed pushed 59 KiB (the first: 987 KiB), and
   the other replica's pull fetched 108 KiB.
 
@@ -73,14 +76,16 @@ snapshots, pushes and pulls:
 
 | Rows | S0's format | Now |
 |---|---|---|
-| `fs_inode`, `fs_data` of a new chunk file | the same `ino` on both devices; the second push replaced the first's inode and its data | `ino` = 2^52 + the first 52 bits of sha256(path): the same chunk is the same row, other chunks other rows |
+| `fs_inode`, `fs_data` of a new chunk file (S0's `writeChunkFiles`: `INSERT INTO fs_inode ... RETURNING ino`, the engine's number) | the same `ino` on both devices; the second push replaced the first's inode and its data | `ino` = 2^52 + the first 52 bits of sha256(path): the same chunk is the same row, other chunks other rows |
 | `fs_dentry` of a new file | the same `id`; the second push renamed the first's entry to its own file | `id` = the inode's number |
 | a snapshot's manifest | lost (A's: its inode and entry taken by B's) | its own path, its own rows |
 | `tool_calls` | the same `id`; one of the three snapshots' rows lost | a random `id` in [2^52, 2^53) |
 | kv `machine:head` | the last push wins | kept, as the last snapshot taken; each device has `machine:head:<device>` |
 
-- **The numbers** are in [2^52, 2^53): above what AgentFS gives itself (sqlite's `AUTOINCREMENT` takes the largest
-  number used plus one), and exact as JavaScript numbers, which agentfs-sdk reads them as. A path whose number is
+- **The numbers** are in [2^52, 2^52 + 2^51): above what AgentFS gives itself, exact as JavaScript numbers (which
+  agentfs-sdk reads them as), and with 2^51 left above them, since `AUTOINCREMENT` goes on from the largest number used
+  (a replica's `sqlite_sequence` showed 8.99e15 for `fs_inode` with hashes up to 2^53). Anything else that writes
+  AgentFS through the SDK on two replicas (a guest's files, say) still gets the engine's numbers and collides. A path whose number is
   taken by another file gets the next hash (`path#1`, ...). AgentFS's CLI reads such a file: `agentfs fs <file> ls`,
   `cat` of a manifest and `timeline` work.
 - **The snapshots are a tree**, and a snapshot's `parent` is now the snapshot the run went on from (S0 took the head
@@ -94,6 +99,40 @@ snapshots, pushes and pulls:
   was. S0's files stay readable as they are: they are read through directory entries, whatever their numbers.
 - **`SW_STATE_DEVICE`** names the device in the file; by default it is this machine's name and a hash of the file's
   path, so two replicas on one machine are two devices. The page keeps a random `page-<hex>` in its localStorage.
+
+## Portability: the file outside the server
+
+The server is a transport and a replica, never the only home of the state. What sync adds, and what leaves:
+
+| What | Where | In a plain export |
+|---|---|---|
+| `turso_cdc` (every local change: table, rowid, the row before and after, as blobs) | a table in the replica | dropped |
+| `turso_cdc_version`, `turso_sync_last_change_id` (each client's last change pushed, one row a client) | tables | dropped |
+| `__turso_internal_seq___turso_internal_autoincrement_turso_cdc` | a table: Turso 0.8's engine keeps each AUTOINCREMENT counter in one of these, in any file it writes, synced or not | kept, one row: Turso's engines refuse to drop it (a system table); SQLite itself can |
+| `-info` (JSON: the client's unique id, the revision it has, its last push and pull), `-changes`, `-wal-revert` | files beside the database | left behind: a copy with `-info` would be a second client with the same id |
+| `-wal` | beside it, in WAL mode as any of Turso's files | written into the file first (the replica's `checkpoint()`) |
+
+- **Nothing of AgentFS's needs them**: S0's reader and AgentFS's CLI read only `fs_*`, `kv_store` and `tool_calls`. Even
+  a replica's file copied as it is, after a checkpoint, opens without sync; its three tables are inert there. But
+  what a plain host writes into a replica is in no change log and is never pushed, so a file leaves a replica by an
+  export and comes back by an import.
+- **Export**: `node tools/state.mjs export <replica> <out.db>` (with `SW_STATE_URL`, `<replica>` is pulled first, or
+  made: the server's state, pulled down), which checkpoints, copies the database file alone and drops the tables
+  (`stripSync`, web/state.mjs). The page's ⬇ .db of a replica does the same (`plainBytes`, web/browser/state.js, on a
+  scratch file in OPFS with Turso's plain wasm build), and its ⇪ to the development server sends that plain file.
+- **Import**: `node tools/state.mjs import <plain.db> <replica>` with `SW_STATE_URL`, or a run's `SW_STATE_URL` on a
+  plain file (the file is moved aside to `<file>.local.db` and imported); in the page, 📂 open and `&pull=1` with
+  `&turso=` (`importBytes`). `importState` copies the snapshots, their chunks, the image, the heads, and the log's rows
+  (numbered anew), and the next push sends them.
+
+Checked by `tests/run.sh sync`, on the test kernel's state: the server's state pulled down and exported as one `.db`
+with no file beside it; SQLite (Python's module, 3.53.1: this machine has no `sqlite3` shell) finds it whole and
+without sync's tables; `agentfs fs ls`, `agentfs timeline` and `agentfs mount` read it (a chunk file, gunzipped
+through FUSE, has its name's hash); Node goes on from it with no `SW_STATE_URL` and snapshots in it; the same file is
+then made a replica again, goes on from that offline snapshot, and a fresh replica finds it on the server. In headless
+Chrome, the page's replica is exported as a plain `.db` with no sync tables, imported into a new replica of another
+database and pulled by Node, and a plain export of Node's opens in the page's OPFS with the plain wasm build, every
+chunk of its newest branch matching its hash.
 
 ## Measured
 

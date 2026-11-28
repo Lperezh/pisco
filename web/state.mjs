@@ -62,11 +62,13 @@ export function forAgentFS(db) {
 // two replicas that go on from the same file number their new rows alike, and one device's push overwrites the
 // other's: a chunk file's name over another chunk's data. So every row written here is numbered by what it is: a
 // file's inode (and its directory entry) by the hash of its path, the same on every device for the same file, and
-// different for different files; a log row by a random number. Both are in [2^52, 2^53): above any number AgentFS
-// gives itself in a file of this size, and exact in JavaScript's numbers, which the SDK reads them as
-const SPACE = 2 ** 52;
-const rowId = async (key) => SPACE + parseInt((await sha256(enc.encode(key))).slice(0, 13), 16);
-const randomId = () => SPACE + Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 12n);
+// different for different files; a log row by a random number. Both are in [2^52, 2^52 + 2^51): above any number
+// AgentFS gives itself in a file of this size, exact in JavaScript's numbers (which the SDK reads them as), and with
+// 2^51 left above them for the numbers AUTOINCREMENT gives after them (the largest used, plus one). (Anything else
+// that writes AgentFS rows through the SDK on two replicas, a file of the guest's say, collides as S0's chunks did.)
+const SPACE = 2 ** 52, SPAN = 2 ** 51;
+const rowId = async (key) => SPACE + (parseInt((await sha256(enc.encode(key))).slice(0, 13), 16) % SPAN);
+const randomId = () => SPACE + Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 13n);
 const FILE_MODE = 0o100644, DIR_MODE = 0o040755, ROOT = 1;
 async function writer(afs) {
   const db = afs.getDatabase(), now = Math.floor(Date.now() / 1000);
@@ -183,8 +185,9 @@ export async function listBranches(afs) {
     fork: s === leaves[0] ? null : line(s).find((id) => main.has(id)) || null }));
 }
 
-// every snapshot of one state file (another device's, an S0 file) kept in this one too: the snapshots it lacks, their
-// chunks as they are stored (gzipped), its image when this one has none; and its heads where this one has none
+// every snapshot of one state file (another device's, an S0 file, a plain export) kept in this one too: the snapshots
+// it lacks, their chunks as they are stored (gzipped), its image when this one has none, its heads where this one has
+// none, and the rows of its log this one has not (numbered anew)
 export async function importState(to, from, { log = () => {} } = {}) {
   const image = await readJSON(from, '/machine/image.json'), mine = await readJSON(to, '/machine/image.json');
   if (image && mine && image.digest !== mine.digest) throw new Error(`that state is of image ${image.digest}, not ${mine.digest}`);
@@ -202,9 +205,26 @@ export async function importState(to, from, { log = () => {} } = {}) {
       await w.json(`/machine/snapshots/${s.id}.json`, m);
     }
     for (const { key, value } of await from.kv.list('machine:head')) if ((await to.kv.get(key)) === undefined) await to.kv.set(key, value);
+    const row = (r) => [r.name, r.parameters, r.result, r.started_at].join('\n');
+    const mineLog = new Set((await db.prepare('SELECT name, parameters, result, started_at FROM tool_calls').all()).map(row));
+    for (const r of await from.getDatabase().prepare('SELECT * FROM tool_calls ORDER BY started_at').all()) {
+      if (!mineLog.has(row(r))) await db.prepare('INSERT INTO tool_calls (id, name, parameters, result, error, status, started_at, completed_at, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(randomId(), r.name, r.parameters, r.result, r.error, r.status, r.started_at, r.completed_at, r.duration_ms);
+    }
     await db.exec('COMMIT');
   } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
   log(`imported ${theirs.length} snapshot${theirs.length === 1 ? '' : 's'} (${chunks} chunks)`);
   return theirs.length;
+}
+// What Turso's sync adds to a replica's database, as tables (docs/research/state-sync.md): its change log (turso_cdc,
+// the log's version and each client's last change pushed. Beside the
+// file it keeps -info (the client's id, the revision it has), -changes and -wal-revert, which a plain file never
+// needs. A plain export is the replica's file once its log is checkpointed into it, these tables dropped: run on a
+// plain connection to the copy, never on the replica itself
+// (Turso's engines keep AUTOINCREMENT's counters in tables of their own, __turso_internal_seq_*, one for each table,
+// in any file they write, synced or not; turso_cdc's is left, one row, as they refuse to drop it: SQLite itself can.)
+export const SYNC_TABLES = ['turso_cdc', 'turso_cdc_version', 'turso_sync_last_change_id'];
+export async function stripSync(db) {
+  for (const t of SYNC_TABLES) await db.exec(`DROP TABLE IF EXISTS "${t}"`);
 }
 export { exists };

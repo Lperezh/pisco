@@ -10,7 +10,22 @@
 //          its token is asked once and kept in this browser's localStorage, a server of this machine (http://) needs none)
 // The panel lists the snapshots as a tree's branches (web/state.mjs, listBranches): the snapshots no other goes on from,
 // each with the devices whose head it is. The page goes on from the newest unless &at= says another.
-import { saveSnapshot, loadSnapshot, listSnapshots, listBranches, noteRestore, readJSON, forAgentFS, sha256 } from '../state.mjs';
+import { saveSnapshot, loadSnapshot, listSnapshots, listBranches, noteRestore, readJSON, forAgentFS, sha256, importState, stripSync } from '../state.mjs';
+
+// A replica stays portable (docs/research/state-sync.md): what leaves the page is a plain file, sync's tables dropped,
+// and a plain file that comes in is imported into the replica, never put in its place (sync would replace it with the
+// server's). Both on a scratch file in OPFS, opened with Turso's plain wasm build
+async function onScratch(bytes, fn) {
+  const opfs = await navigator.storage.getDirectory(), name = `pisco-scratch-${Date.now()}.db`;
+  const w = await (await opfs.getFileHandle(name, { create: true })).createWritable(); await w.write(bytes); await w.close();
+  const lib = await import('/npm/agentfs-browser.js'), db = await lib.connect(name);
+  try { await fn(await lib.AgentFS.openWith(db), db); await db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); await db.close(); return new Uint8Array(await (await (await opfs.getFileHandle(name)).getFile()).arrayBuffer()); }
+  finally { for (const f of [name, `${name}-wal`]) await opfs.removeEntry(f).catch(() => {}); }
+}
+// a replica's file whole -> a plain .db
+export const plainBytes = (bytes) => onScratch(bytes, (afs, db) => stripSync(db));
+// a plain .db's snapshots, heads and log, into a state (a replica: push after)
+export const importBytes = (afs, bytes, log) => onScratch(bytes, (from) => importState(afs, from, { log }));
 
 const css = `#state{position:fixed;top:.5em;right:.5em;max-width:30em;background:#1c1c24ee;border:1px solid #445;border-radius:6px;padding:.5em .7em;font:12px/1.4 system-ui,sans-serif;color:#ccd;z-index:9}
 #state b{color:#fff}#state button{font:12px system-ui;margin:.15em .15em 0 0;padding:.2em .6em;background:#2d2d3a;color:#eef;border:1px solid #556;border-radius:4px;cursor:pointer}
@@ -37,12 +52,17 @@ export async function openPageState({ q, image, log, request }) {
     for (const f of [file, `${file}-wal`]) await opfs.removeEntry(f).catch(() => {});
     const w = await (await opfs.getFileHandle(file, { create: true })).createWritable(); await w.write(bytes); await w.close();
   };
-  if (q.get('pull') === '1') {
+  if (q.get('pull') === '1' && !turso) {
     const r = await fetch(`/state/${file}`);
     if (r.ok) { await replace(new Uint8Array(await r.arrayBuffer())); say(`pulled ${file} from the server`); } else say(`the server has no ${file} (${r.status})`);
   }
   let db = await connect(), afs = await open(db);
   if (turso) { await db.pull(); say(`pulled from ${turso}`); }
+  const plainName = `pisco-${name}.db`;   // (the dev server's file, ⇪ and ⇩: a plain one)
+  if (turso && q.get('pull') === '1') {
+    const r = await fetch(`/state/${plainName}`);
+    if (r.ok) { await importBytes(afs, new Uint8Array(await r.arrayBuffer()), say); await db.push(); } else say(`the server has no ${plainName} (${r.status})`);
+  }
   // the file whole, as one SQLite file: its log written into it, then read while the database is closed
   const checkpoint = () => (turso ? db.checkpoint() : db.exec('PRAGMA wal_checkpoint(TRUNCATE)'));
   const whole = async () => { await checkpoint(); await db.close(); try { return await bytesOf(); } finally { db = await connect(); afs = await open(db); } };
@@ -53,9 +73,13 @@ export async function openPageState({ q, image, log, request }) {
   const style = document.createElement('style'); style.textContent = css; document.head.append(style);
   const panel = document.createElement('div'); panel.id = 'state'; document.body.append(panel);
   const reload = (params) => { const u = new URL(location.href); for (const k of ['fresh', 'at', 'pull', 'push', 'snapshot_on']) u.searchParams.delete(k); for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v); location.href = u.href; };
-  const push = async () => { const b = await whole(); const r = await fetch(`/state/${file}`, { method: 'PUT', body: b }); say(r.ok ? `pushed ${file} (${(b.length / 1048576).toFixed(1)} MiB) to the server: SW_STATE=<states>/${file} goes on from it in Node` : `push: ${r.status} ${await r.text()}`); };
-  const download = async () => { const b = await whole(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([b])); a.download = file; a.click(); say(`${file}: ${(b.length / 1048576).toFixed(1)} MiB`); };
-  const openFile = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.db'; i.onchange = async () => { await db.close(); await replace(new Uint8Array(await i.files[0].arrayBuffer())); reload({}); }; i.click(); };
+  const plain = async () => (turso ? plainBytes(await whole()) : whole());
+  const push = async () => { const b = await plain(); const r = await fetch(`/state/${plainName}`, { method: 'PUT', body: b }); say(r.ok ? `pushed ${plainName} (${(b.length / 1048576).toFixed(1)} MiB) to the server: SW_STATE=<states>/${plainName} goes on from it in Node` : `push: ${r.status} ${await r.text()}`); };
+  const download = async () => { const b = await plain(); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([b])); a.download = plainName; a.click(); say(`${plainName}: ${(b.length / 1048576).toFixed(1)} MiB, a plain SQLite file`); };
+  const openFile = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = '.db'; i.onchange = async () => {
+    const bytes = new Uint8Array(await i.files[0].arrayBuffer());
+    if (turso) { await importBytes(afs, bytes, say); say(`${i.files[0].name} imported, pushed to ${turso}: ${(await cloudPush()).toFixed(2)} MiB`); await draw(); return; }
+    await db.close(); await replace(bytes); reload({}); }; i.click(); };
   let current = null;
   async function draw() {
     const list = await listSnapshots(afs), branches = await listBranches(afs), head = await afs.kv.get(`machine:head:${device}`);
