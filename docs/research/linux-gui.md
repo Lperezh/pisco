@@ -284,6 +284,10 @@ on it:
   largest unit's C: clang took 1.6 GB for 5.5 MB, 0.4 GB for 1.7 MB).
 - A program loaded with `dlopen` after it has done work waits for its lift (asleep, the others run): lifted Xorg
   waited about a minute for its five modules the first time.
+- **The cache these runs used mixes lifters.** `LIFT_TOOLS_KEY` kept modules across lifter changes that only add
+  instructions or entries; a module lifted before one of them keeps what that lifter did (a librsvg lifted before
+  the fixes above trapped in JWM at an instruction the current lifter lifts). Without the key (`lift-side.sh
+  --tools` hashes the lifter) a lifter change lifts everything again, which is right and takes hours.
 - PISCO needs the one-CPU kernel; the desktop runs on one CPU.
 - The display is the framebuffer: no GPU. unkernel also has virtio-gpu (virgl on WebGL2) and a Vulkan driver on
   WebGPU, not tried here.
