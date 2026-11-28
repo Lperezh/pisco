@@ -285,7 +285,7 @@ on it:
   reparenting a window): the other clients wait with it.
 - **A large library's lift is heavy on the host.** A 3.6 MB library (1.2 million instructions) is 16 units of 5.5 MB
   of C, each 1.6 GB and 4 to 50 minutes in clang; four at once on 8 GB had one killed, which ended the lift after 37
-  minutes (lift-side.sh now runs no more compiles than the memory available holds, at about 300 bytes per byte of the
+  minutes (lift-side.sh now runs no more compiles than the memory available holds, at up to 400 bytes per byte of the
   largest unit's C: clang took 1.6 GB for 5.5 MB, 0.4 GB for 1.7 MB).
 - A program loaded with `dlopen` after it has done work waits for its lift (asleep, the others run): lifted Xorg
   waited about a minute for its five modules the first time.
