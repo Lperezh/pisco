@@ -10,7 +10,7 @@
 //                                                    SW_STATE_URL, <file> is a replica, and they are pushed)
 // SW_STATE_TOKEN is the server's token, as for web/run-node.mjs.
 import fs from 'node:fs'; import path from 'node:path';
-import { listBranches, listSnapshots, readJSON, snapshotTree, importState, stripSync, forAgentFS, useBuffer } from '../web/state.mjs';
+import { listBranches, listSnapshots, readJSON, snapshotTree, importState, stripSync, forAgentFS, syncUrl, useBuffer } from '../web/state.mjs';
 const npm = process.env.PISCO_NPM || new URL('../out/npm/node_modules/', import.meta.url).href;
 const { AgentFS } = await import(npm + 'agentfs-sdk/dist/index_node.js');
 useBuffer((u8) => Buffer.from(u8.buffer, u8.byteOffset, u8.length));
@@ -25,7 +25,7 @@ async function open(file) {
   if (!url) return { afs: await AgentFS.open({ path: file }), sync: null };
   if (fs.existsSync(file) && !isReplica(file)) { console.error(`${file} is not a replica: import it into one (node tools/state.mjs import ${file} <replica>)`); process.exit(2); }
   const { connect } = await import(npm + '@tursodatabase/sync/dist/promise.js');
-  const sync = await connect({ path: file, url, authToken: process.env.SW_STATE_TOKEN, clientName: 'pisco-tool' });
+  const sync = await connect({ path: file, url: syncUrl(url), authToken: process.env.SW_STATE_TOKEN, clientName: 'pisco-tool' });
   await sync.pull();
   return { afs: await AgentFS.openWith(forAgentFS(sync)), sync };
 }

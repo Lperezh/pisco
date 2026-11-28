@@ -7,7 +7,7 @@
 //   pisco push <image | name> <ref>; pisco pull <ref> [--as <name>]: a registry (ghcr.io/<owner>/<name>:<tag>), for
 //     apps made only from this repository's sources (docs/spec/distribution.md#registries)
 //   pisco list; pisco remove <name>; pisco search [words]; pisco source add <@ns> <git url> | remove <@ns> | list
-//   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--state <file> [--at <id> | --fresh]] [--chrome] [-- app arguments]
+//   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--state <file | a database's URL> [--at <id> | --fresh]] [--chrome] [-- app arguments]
 //   pisco state <file> [--json]: a machine's state file (docs/linux.md#continue-anywhere): its image and its snapshots
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
 //   pisco inspect <image> [--files]
@@ -35,7 +35,7 @@ fn root() -> PathBuf {
     PathBuf::from(".")
 }
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--state <file> [--at <id> | --fresh]] [--chrome] [-- app arguments]\n  pisco state <file> [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]");
+    eprintln!("usage:\n  pisco build <recipe dir> [--input <id>=<path>]... [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]...\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--state <file | a database's URL> [--at <id> | --fresh]] [--chrome] [-- app arguments]\n  pisco state <file> [--json]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -111,7 +111,8 @@ fn run(root: &Path, a: &Args) -> R<()> {
     // Ctrl-] keeps the machine in it. Node only: the page keeps its own in OPFS (docs/linux.md#continue-anywhere)
     if let Some(s) = a.get("state") {
         if a.flag("chrome") { return Err("--state is for Node: the page keeps its state in OPFS, and pulls a file with &state_url=<its URL>".into()); }
-        if let Some(p) = s.parent().filter(|p| !p.as_os_str().is_empty()) { std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?; }
+        // a database's URL (a sync server's /sync/db/<name>, Turso's cloud): web/run-node.mjs keeps the replica itself
+        if !s.to_string_lossy().contains("://") { if let Some(p) = s.parent().filter(|p| !p.as_os_str().is_empty()) { std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?; } }
         cmd.env("SW_STATE", &s);
         if a.flag("fresh") { cmd.env("SW_FRESH", "1"); }
         if let Some(id) = a.get("at") { cmd.env("SW_SNAPSHOT_AT", id); }

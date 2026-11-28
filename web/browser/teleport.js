@@ -56,7 +56,7 @@ export function startTeleport(s) {
   const hide = () => { overlay?.remove(); overlay = null; };
   const btn = (label, fn, cls = '') => el('button', { textContent: label, className: cls, onclick: () => fn().catch((e) => say(e.message, 'bad')) });
   const freeze = () => { if (!away) { away = true; s.stop(); } };
-  const leave = (params = {}) => { const u = new URL(location.href); u.searchParams.delete('room'); for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v); location.href = u.href; };
+  const leave = (params = {}) => { const u = new URL(location.href); u.searchParams.delete('room'); u.searchParams.delete('fork'); for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v); location.href = u.href; };
   const poll = (fn) => { clearInterval(polling); polling = setInterval(() => fn().catch((e) => say(`teleport: ${e.message}`, 'warn')), POLL); };
 
   // this page is not the holder any more: it says where the machine is, and offers it back or a fork
@@ -65,7 +65,7 @@ export function startTeleport(s) {
     show(el('h2', { textContent: `Moved to ${l.holderHost || l.holder}` }),
       l.arrived ? el('div', { className: 'num', textContent: `${MB(l.bytes || 0)} · ${(l.arrived / 1000).toFixed(1)} s` }) : null,
       el('div', { className: 'dim', textContent: l.arrived ? 'pushed, and from the click to its first output there' : 'it is going on there' }),
-      el('div', {}, btn('Take back', takeBack, 'main'), btn('Fork here', async () => leave({ at: s.current() })), btn('Hide', async () => hide())));
+      el('div', {}, btn('Take back', takeBack, 'main'), btn('Fork here', async () => { if (turso) { await s.fork(s.afs(), s.device); await s.cloudPush(); } leave({ at: s.current(), fork: '1' }); }), btn('Hide', async () => hide())));
     poll(async () => { const n = await read(); if (n?.arrived && !l.arrived) moved(n); });
   };
   // the holder is asked for the machine: a snapshot, the state where the asker fetches it, the lease handed over
@@ -94,6 +94,8 @@ export function startTeleport(s) {
 
   return {
     away: () => away,
+    // a snapshot refused (web/state.mjs: MOVED): the lease is another device's, the machine runs there
+    movedAway(lease) { if (state !== 'moved') moved({ holder: lease?.device, holderHost: lease?.device }); },
     // the Teleport button: snapshot, stop, push, a link and its QR code; then wait for the other device
     async send() {
       const t = performance.now(), click = Date.now();

@@ -13,12 +13,12 @@ const fail = (s) => { console.log(`FAIL ${s}`); finish(1); };
 fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(dir, 'page.html'), `<!doctype html><meta charset=utf-8><script type=module>
 import { AgentFS, connect } from '/npm/agentfs-sync-browser.js';
-import { forAgentFS, listBranches, loadSnapshot, saveSnapshot, sha256 } from '/state.mjs';
+import { forAgentFS, listBranches, loadSnapshot, saveSnapshot, sha256, claimLease } from '/state.mjs';
 import { plainBytes, importBytes } from '/browser/state.js';
 try {
   const db = await connect({ path: 'pisco-sync-test.db', url: ${JSON.stringify(url)}, clientName: 'pisco-page' });
   await db.pull();
-  const afs = await AgentFS.openWith(forAgentFS(db)), from = (await listBranches(afs))[0];
+  const afs = await AgentFS.openWith(forAgentFS(db)), from = { id: (await claimLease(afs, 'page-test')).head };   // (the machine hops here)
   const got = await loadSnapshot(afs, from.id);
   for (const [i, d] of got.chunks) if ((await sha256(d)) !== got.manifest.chunks.find((c) => c[0] === i)[1]) throw new Error('chunk ' + i + ' is not its hash');
   const chunks = got.chunks.map(([index, data]) => ({ index, data: index < 2 ? data.map((x) => x ^ 0x5a) : data }));

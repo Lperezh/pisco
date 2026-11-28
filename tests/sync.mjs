@@ -3,7 +3,8 @@
 // a Turso sync server (tests/sync.sh starts one). Synthetic memory: 64 chunks of 64 KiB that gzip as a machine's do.
 // Device A snapshots and pushes; B pulls it; A snapshots again with 3 chunks changed, and the push must carry those
 // 3 chunks, not the 64. Then A and B both go on from that snapshot, each changes other chunks, snapshots, pushes and
-// pulls: both branches must be in both files, every chunk of every snapshot as it was written, and the log whole.
+// pulls (B, which does not hold the lease, is refused, then forks): both branches must be in both files, every chunk
+// of every snapshot as it was written, and the log whole. Then B takes the lease back, at A's newest snapshot.
 // Then an S0 file (written with AgentFS's own inode numbers) is imported into a replica. Prints what it measured.
 import fs from 'node:fs';
 const [dir, url] = process.argv.slice(2);
@@ -44,7 +45,12 @@ if (got.manifest.id !== s2) fail(`B goes on from ${got.manifest.id}, not ${s2}`)
 
 // ---- both go on from s2: two branches ----
 const ma = changed(m1, (i) => i >= 10 && i < 14, 2), mb = changed(m1, (i) => i >= 50, 3);
-const sa = await snap(A, ma, s2), sb = await snap(B, mb, s2);
+// (B holds the state, A the lease: B is told the machine moved, and forks)
+const sa = await snap(A, ma, s2);
+const moved = await snap(B, mb, s2).then(() => null, (e) => e);
+if (moved?.code !== 'MOVED' || moved.lease.device !== 'a') fail(`B snapshotted over A's lease (${moved?.message || 'no error'})`);
+await st.fork(B.afs, 'b'); const sb = await snap(B, mb, s2);
+if ((await st.leaseOf(B.afs, 'b')).device !== 'a') fail('B\'s fork took the lease');
 await A.db.push(); await B.db.pull(); await B.db.push(); await A.db.pull();
 for (const X of [A, B]) {
   const branches = await st.listBranches(X.afs), ids = branches.map((b) => b.id).sort();
@@ -59,6 +65,11 @@ for (const X of [A, B]) {
   const log = await (X.afs.getDatabase().prepare("SELECT count(*) AS n FROM tool_calls WHERE name = 'snapshot'")).get();
   if (log.n !== 4) fail(`${X.device}'s log has ${log.n} snapshots, not 4`);
 }
+const hs = await st.heads(A.afs);
+if (hs.find((h) => h.device === 'a')?.lease !== true || hs.find((h) => h.device === 'b')?.fork !== true) fail(`heads: ${JSON.stringify(hs)}`);
+const back = await st.claimLease(B.afs, 'b');
+if (back.head !== sa || (await st.whereNow(B.afs)) !== sa) fail(`B took the lease back at ${back.head}, not at A's newest ${sa}`);
+console.log(`the lease: B, told the machine moved to a, forked; then took it back, at a's ${sa}`);
 console.log(`two devices from ${s2}: both branches (${sa} by a, ${sb} by b) in both files, every chunk as written, the log whole`);
 
 // ---- an S0 file, its inodes numbered by AgentFS, into a replica ----

@@ -13,10 +13,12 @@ root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 d=out/sync-test; rm -rf $d; mkdir -p $d
 fail() { echo "$*"; exit 1; }
 port=$((8600 + RANDOM % 300))
-mkdir -p $d/server; out/tools/tursodb --sync-server 127.0.0.1:$port --sync-dir $d/server > $d/server.log 2>&1 < /dev/null & server=$!
+# (the server as the page meets it: below tools/serve.mjs, which starts tursodb and proxies /sync/ to it; a database
+# for each part, $url/<name>)
+mkdir -p $d/server; node tools/serve.mjs $port web --sync $d/server/ > $d/server.log 2>&1 < /dev/null & server=$!
 trap 'kill $server 2>/dev/null' EXIT
-for i in $(seq 50); do (exec 3<> /dev/tcp/127.0.0.1/$port) 2> /dev/null && break; sleep 0.1; done
-url=http://127.0.0.1:$port/db   # (a database for each part: $url/<name>)
+for i in $(seq 50); do grep -q 'a sync server' $d/server.log && (exec 3<> /dev/tcp/127.0.0.1/$port) 2> /dev/null && break; sleep 0.1; done
+url=http://127.0.0.1:$port/sync/db
 
 timeout 300 node tests/sync.mjs $d/two $url/two > $d/two.txt 2>&1 || fail "$(grep FAIL $d/two.txt || tail -3 $d/two.txt) ($d/two.txt)"
 grep -v '^ok$' $d/two.txt

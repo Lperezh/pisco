@@ -21,8 +21,9 @@ import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
 import { createKernel, processImports } from './kernel.mjs';
 import { loadSide } from './side.mjs';
 import { programImage } from './lift.mjs';
-import { captureMemory, restoreMemory, saveSnapshot, loadSnapshot, listBranches, noteRestore, importState, forAgentFS, useBuffer } from './state.mjs';
+import { captureMemory, restoreMemory, saveSnapshot, loadSnapshot, listBranches, noteRestore, importState, forAgentFS, syncUrl, useBuffer, useGzip, leaseOf, claimLease, fork, whereNow } from './state.mjs';
 import os from 'node:os';
+import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
 // the AgentFS SDK (npm agentfs-sdk, on Turso's engine): installed outside the repository by tools/setup-agentfs.sh.
 // With SW_STATE_URL (and SW_STATE_TOKEN), the file is a replica of a database on a Turso sync server (Turso's cloud, or
@@ -35,6 +36,7 @@ const stateDevice = (file) => process.env.SW_STATE_DEVICE || `${os.hostname().sp
 const openState = async (file, say) => {
   const sdk = await import(npm + 'agentfs-sdk/dist/index_node.js');
   useBuffer((u8) => Buffer.from(u8.buffer, u8.byteOffset, u8.length));
+  useGzip((b) => new Uint8Array(zlib.gzipSync(b)), (b) => new Uint8Array(zlib.gunzipSync(b)));
   file = path.resolve(file);
   if (!process.env.SW_STATE_URL) return sdk.AgentFS.open({ path: file });
   // (a file that is not a replica would be replaced by the remote's database: it is moved aside first)
@@ -45,7 +47,7 @@ const openState = async (file, say) => {
   }
   const { connect } = await import(npm + '@tursodatabase/sync/dist/promise.js');
   const t = Date.now();
-  stateSync = await connect({ path: file, url: process.env.SW_STATE_URL, authToken: process.env.SW_STATE_TOKEN, clientName: 'pisco-node' });
+  stateSync = await connect({ path: file, url: syncUrl(process.env.SW_STATE_URL), authToken: process.env.SW_STATE_TOKEN, clientName: 'pisco-node' });
   await stateSync.pull();
   say(`state: pulled from ${process.env.SW_STATE_URL}: ${((await stateSync.stats()).networkReceivedBytes / 1048576).toFixed(1)} MiB in ${Date.now() - t} ms`);
   const afs = await sdk.AgentFS.openWith(forAgentFS(stateSync));
@@ -114,6 +116,14 @@ if (isMainThread) {
   // (raw; Ctrl-] ends the run), a pipe's bytes and then its end
   if (process.stdin.isTTY) env.SW_CONSOLE = 'tty';
   // SW_STATE: the machine's state file (web/state.mjs). A snapshot in it is where the run goes on from
+  // (SW_STATE=<a sync server's URL>: the file is a replica of it kept in this machine's cache, as SW_STATE_URL says)
+  const stateT0 = Date.now();
+  if (/^(https?|libsql):\/\//.test(process.env.SW_STATE || '')) {
+    process.env.SW_STATE_URL = process.env.SW_STATE;
+    const dir = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'pisco', 'states'); fs.mkdirSync(dir, { recursive: true });
+    process.env.SW_STATE = path.join(dir, `${new URL(process.env.SW_STATE_URL).host.replace(/[^\w.-]/g, '_')}-${createHash('sha256').update(process.env.SW_STATE_URL).digest('hex').slice(0, 8)}.db`);
+    say(`state: ${process.env.SW_STATE_URL}, its replica ${process.env.SW_STATE}`);
+  }
   const stateFile = process.env.SW_STATE || null, afs = stateFile ? await openState(stateFile, say) : null, device = stateFile ? stateDevice(stateFile) : null;
   let restore = null, machineWorker = null, parent = null;   // (parent: the snapshot this run went on from, then its last)
   const stopAfter = new Int32Array(new SharedArrayBuffer(4));   // 1: the machine waits after its snapshot, and the run ends once it is kept
@@ -123,7 +133,16 @@ if (isMainThread) {
       say(`${stateFile} has ${branches.length} branches; going on from the newest (SW_SNAPSHOT_AT=<id> another):`);
       for (const b of branches) say(`  ${b.id}  ${b.created.slice(0, 19)}Z by ${b.device || b.host}${b.devices.length ? ` (head of ${b.devices.join(', ')})` : ''}${b.fork ? `, parts at ${b.fork}` : ''}`);
     }
-    const got = await loadSnapshot(afs, process.env.SW_SNAPSHOT_AT || null, { log: say });
+    // the handoff (web/state.mjs): going on takes the machine's lease, from whichever device held it; with
+    // SW_STATE_FORK=1 this device goes on on a branch of its own instead, from its own head, the lease left as it is
+    const lease = await leaseOf(afs, device), forking = process.env.SW_STATE_FORK === '1';
+    const at = process.env.SW_SNAPSHOT_AT || (forking ? await fork(afs, device) : null) || await whereNow(afs);
+    const got = await loadSnapshot(afs, at, { log: say });
+    if (got && !forking) {
+      await claimLease(afs, device, { head: got.manifest.id });
+      if (lease?.held && !lease.mine) say(`state: the machine moves here from ${lease.device} (its lease is this device's, ${device})`);
+      if (stateSync) await stateSync.push();
+    }
     if (got) {
       const m = got.manifest, img = { digest: image?.digest };
       if (image && m && (await import('./state.mjs').then((x) => x.readJSON(afs, '/machine/image.json')))?.digest !== img.digest) { say(`${stateFile} is the state of another image: SW_FRESH=1 boots this one`); process.exit(2); }
@@ -146,9 +165,17 @@ if (isMainThread) {
   const onSnapshot = (s) => { saving = saving.then(() => keep(s)); };
   const keep = async (s) => {
     try {
+      if (stateSync) await stateSync.pull();   // (has the machine moved to another device since?)
       parent = await saveSnapshot(afs, { ...s, parent, host: `node ${process.version} on ${process.platform}`, image: image ? { digest: image.digest, name: image.config.name } : null }, { log: say, device });
-      if (stateSync) { const t = Date.now(), b = (await stateSync.stats()).networkSentBytes; await stateSync.push(); say(`pushed to ${process.env.SW_STATE_URL}: ${(((await stateSync.stats()).networkSentBytes - b) / 1048576).toFixed(1)} MiB in ${Date.now() - t} ms`); }
-    } catch (e) { say(`snapshot: ${e.message}`); }
+      if (stateSync) {
+        const t = Date.now(), b = (await stateSync.stats()).networkSentBytes; await stateSync.push();
+        say(`pushed to ${process.env.SW_STATE_URL}: ${(((await stateSync.stats()).networkSentBytes - b) / 1048576).toFixed(1)} MiB in ${Date.now() - t} ms`);
+        // (a pull after a push brings back the pages of that push, rewritten on the server: taken now, it is not on the
+        // way of this device's next going on)
+        const t2 = Date.now(), r = (await stateSync.stats()).networkReceivedBytes; await stateSync.pull();
+        say(`state: its echo pulled: ${(((await stateSync.stats()).networkReceivedBytes - r) / 1048576).toFixed(1)} MiB in ${Date.now() - t2} ms`);
+      }
+    } catch (e) { say(e.code === 'MOVED' ? `snapshot not kept: the machine has moved to ${e.lease.device} (its head ${e.lease.head}); run again to take it back, or SW_STATE_FORK=1 to keep this device's as a branch of its own` : `snapshot: ${e.message}`); }
     if (Atomics.load(stopAfter, 0)) { if (process.stdin.isTTY) process.stdin.setRawMode(false); say(`the machine's state is in ${stateFile}: SW_STATE=${stateFile} goes on from it`); await checkpoint(); process.exit(0); }
   };
   const startConsole = (addr) => {
@@ -187,10 +214,14 @@ if (isMainThread) {
       }
     });
   };
-  startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start', restore, stopAfter, snapshotOn: afs ? process.env.SW_SNAPSHOT_ON || null : null });
+  if (afs && process.env.SW_FRESH === '1') { const l = await leaseOf(afs, device); if (l?.held && !l.mine) { await fork(afs, device); say(`state: the machine is ${l.device}'s; this boot's snapshots are a branch of this device's own`); } }
+  startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start', restore, stopAfter, snapshotOn: afs ? process.env.SW_SNAPSHOT_ON || null : null,
+    stateT0: stateSync && restore ? stateT0 : 0 });
 } else {
   const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', restore = null } = workerData;
   let snapshotOn = workerData.snapshotOn || null;
+  // (a run that went on from a sync server's state: how long from the pull to the machine's first output)
+  let firstOutput = workerData.stateT0 ? () => { fs.writeSync(2, `\r\npisco: state: the machine's first output ${Date.now() - workerData.stateT0} ms after the pull began\n`); firstOutput = null; } : null;
   // the console's last output (a machine's): kept with a snapshot, shown again where it goes on
   let screen = restore?.screen || ''; const screenText = new TextDecoder();
   const seen = (b) => { screen = (screen + screenText.decode(b, { stream: true })).slice(-65536); if (snapshotOn && screen.includes(snapshotOn)) { parentPort.postMessage({ snapshotWanted: true }); snapshotOn = null; } };
@@ -212,6 +243,7 @@ if (isMainThread) {
     fd_write: (fd, iovs, n, written) => {
       let total = 0;
       for (let i = 0; i < n; i++) { const p = dv().getUint32(iovs + 8 * i, true), len = dv().getUint32(iovs + 8 * i + 4, true);
+        if (fd === 1 && firstOutput) firstOutput();
         if (fd === 1 || fd === 2) { const b = new Uint8Array(memory.buffer, p, len).slice(); fs.writeSync(fd, b); if (fd === 1) seen(b); } total += len; }
       dv().setUint32(written, total, true); return fd === 1 || fd === 2 ? 0 : 8;
     },
