@@ -52,6 +52,12 @@ SPDX-FileCopyrightText = "2017 Sean Barrett"
 SPDX-License-Identifier = "MIT OR Unlicense"
 
 [[annotations]]
+path = "rt/dos/third_party/opl3.*"
+precedence = "override"
+SPDX-FileCopyrightText = "2013-2020 Nuke.YKT"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+[[annotations]]
 path = "rt/windows-x86/third_party/minimp3.h"
 precedence = "override"
 SPDX-FileCopyrightText = "lieff (https://github.com/lieff/minimp3)"

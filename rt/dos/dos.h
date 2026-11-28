@@ -82,7 +82,8 @@ void dos_sb_out(u16 port, u8 v);
 u32 dos_dma_in(u16 port);
 void dos_dma_out(u16 port, u8 v);
 void dos_sb_init(void);
-int dos_sb_irq(void);   // an IRQ the card raised that its handler has not acknowledged
+int dos_sb_irq(void);
+u32 dos_opl_in(u16 port); void dos_opl_out(u16 port, u8 v);   // the FM chip at 388h (opl.c)   // an IRQ the card raised that its handler has not acknowledged
 
 extern const char *dos_exe;                // the program's file in the app's folder
 void dos_exit(u32 code) __attribute__((noreturn));

@@ -170,7 +170,7 @@ static u32 in8(Cpu *c, u16 port) {
   }
   if (port >= 0x3B0 && port <= 0x3DF) return dos_vga_in(port);
   if (port >= 0x220 && port <= 0x22F) return dos_sb_in(port);
-  if (port >= 0x388 && port <= 0x38B) return port == 0x388 ? 0x06 : 0xFF;   // an OPL2's status: timers expired? no (detection then sees no card)
+  if (port >= 0x388 && port <= 0x38B) return dos_opl_in(port);   // the FM chip (opl.c)
   if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) return dos_dma_in(port);
   static u8 told[0x400]; if (port < 0x400 && !told[port]) { told[port] = 1; rt_log("dos: in from port 0x%x (0xFF)", port); }
   (void)c; return 0xFF;
@@ -195,7 +195,7 @@ static void out8(Cpu *c, u16 port, u8 v) {
   }
   if (port >= 0x3B0 && port <= 0x3DF) { dos_vga_out(port, v); return; }
   if (port >= 0x220 && port <= 0x22F) { dos_sb_out(port, v); return; }
-  if (port >= 0x388 && port <= 0x38B) return;
+  if (port >= 0x388 && port <= 0x38B) { dos_opl_out(port, v); return; }
   if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) { dos_dma_out(port, v); return; }
   static u8 told[0x400]; if (port < 0x400 && !told[port]) { told[port] = 1; rt_log("dos: out to port 0x%x (0x%x)", port, v); }
   (void)c;

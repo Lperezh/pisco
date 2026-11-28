@@ -23,6 +23,7 @@ Every file's licence is recorded for tools in [`REUSE.toml`](REUSE.toml) and in 
 | [`tests/data/llvm-amdgpu/`](tests/data/llvm-amdgpu) | Apache-2.0 WITH LLVM-exception | LLVM's decoder test vectors, with their `LICENSE.TXT` |
 | `rt/windows-x86/third_party/stb_truetype.h` | MIT OR Unlicense | Sean Barrett's TrueType rasteriser, unchanged; gdi32 draws text with it |
 | `rt/windows-x86/third_party/stb_vorbis.c` | MIT OR Unlicense | Sean Barrett's Ogg Vorbis decoder, unchanged; FMOD 3 plays Ogg files with it |
+| `rt/dos/third_party/opl3.c`, `opl3.h` | LGPL-2.1-or-later | Nuke.YKT's [Nuked OPL3](https://github.com/nukeykt/Nuked-OPL3) 1.8, unchanged; the DOS runtime's FM chip (Sound Blaster music) |
 | `rt/windows-x86/third_party/minimp3.h` | CC0-1.0 | lieff's MP3 decoder, unchanged; FMOD 3 plays MP3 files with it |
 | `rt/windows-x64/third_party/stb_image.h` | MIT OR Unlicense | Sean Barrett's image loader, unchanged (built for PNG only); WIC reads Windows x64 titles' PNGs with it |
 | [`rt/windows-x86/fonts/`](rt/windows-x86/fonts) | OFL-1.1 | Liberation Sans 2.1.5, regular and italic, unchanged, with its `LICENSE`: the font gdi32 draws with, built into Windows desktop titles |
