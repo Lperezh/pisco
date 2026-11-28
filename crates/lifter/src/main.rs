@@ -1163,8 +1163,16 @@ thread_local! {
 }
 /// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
 fn patched_field(a: u64, size: u64, bits: usize) -> String {
-    let load = match size { 1 => format!("(s8)M8(0x{a:x})"), 2 => format!("(s16)M16(0x{a:x})"), _ => format!("(s32)M32(0x{a:x})") };
+    // (+dos_code_delta: where a copy of the routine runs, the copy's own field: rt/dos/irq.c, code a program copies)
+    let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x} + dos_code_delta))"), 2 => format!("(s16)M16((u32)(0x{a:x} + dos_code_delta))"), _ => format!("(s32)M32((u32)(0x{a:x} + dos_code_delta))") };
     format!("(u{bits})(s{w})({load})", w = bits.max(8 * size as usize))
+}
+/// A DOS app's call: when the callee returned somewhere else, with this call's frame gone from the stack (a "call"
+/// that is a jump out of a loop, its return address and the loop's pushes discarded: Daggerfall's 0x22a949), this
+/// function is done too (its own return already happened in the guest): it returns, and its caller checks the same
+fn dos_unwound(call: String, next: u64) -> String {
+    if !DOS.with(|d| d.get()) { return call; }
+    format!("{{u32 s_=(u32)R[RSP];{call}if(__builtin_expect(dos_rt!=0x{next:x}u&&(u32)R[RSP]>s_,0))return;}}")
 }
 /// A DOS app: the base a memory operand's segment adds (empty: none)
 fn dos_seg(i: &Instruction) -> &'static str {
@@ -1955,12 +1963,12 @@ impl Emit<'_> {
                 if t == next {
                     format!("PUSH32(0x{next:x}u);") // `call $+5`: only pushes its return address
                 } else if entries.contains(&t) {
-                    format!("PUSH32(0x{next:x}u);f_{t:x}(c);")
+                    dos_unwound(format!("PUSH32(0x{next:x}u);f_{t:x}(c);"), next)
                 } else {
-                    format!("PUSH32(0x{next:x}u);rt_call(c,0x{t:x}u);")
+                    dos_unwound(format!("PUSH32(0x{next:x}u);rt_call(c,0x{t:x}u);"), next)
                 }
             }
-            M::Call => format!("{{u32 t={};PUSH32(0x{next:x}u);rt_call(c,t);}}", rd(i, 0)),
+            M::Call => dos_unwound(format!("{{u32 t={};PUSH32(0x{next:x}u);rt_call(c,t);}}", rd(i, 0)), next),
             // a DOS program's: the flags go back to the caller (DOS extender helpers and hand-written routines
             // return a result in CF), and a return to an `int n; ret` stub runs it (Watcom's int386x pushes one)
             M::Ret if DOS.with(|d| d.get()) => format!("{{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+{});c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}", 4 + if i.op_count() == 1 { i.immediate(0) } else { 0 }),
@@ -2201,7 +2209,7 @@ impl Emit<'_> {
             PATCH.with(|p| p.set([0; 4]));
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
-                body = format!("if(M8(0x{ip:x})==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
+                body = format!("if(M8((u32)(0x{ip:x} + dos_code_delta))==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
             }
             // a DOS program's divide error goes to its exception handler (Daggerfall's skips the instruction with EAX
             // and EDX 0: its faction simulation divides by zero)

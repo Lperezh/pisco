@@ -243,3 +243,33 @@ void rt_int(Cpu *c, u32 n, Flags *f) {
   if (dos_strict()) rt_fatal("dos: int 0x%x not answered (SW_STRICT)", n);
   f->cf = 1;
 }
+
+// ---- code a program copies and runs where it copied it (rt/cpu.h dos_note_copy) ----
+u32 dos_code_delta, dos_rt;
+int rt_fn_index(u64 t);
+#define COPIES 8192
+static struct { u32 dst, src, bytes; } copies[COPIES];
+static unsigned copies_noted;
+void dos_note_copy(u32 dst, u32 src, u32 bytes) {
+  if (dst == src || rt_fn_index(src) < 0) return;
+  unsigned h = (dst * 2654435761u) >> 19 & (COPIES - 1);
+  for (unsigned k = 0; k < 16; k++) { unsigned s = (h + k) & (COPIES - 1); if (!copies[s].bytes || copies[s].dst == dst) { h = s; break; } }
+  if (!copies_noted++) rt_log("dos: code copied and run where it is copied: %u bytes of 0x%x to 0x%x (each copy is noted)", bytes, src, dst);
+  copies[h].dst = dst; copies[h].src = src; copies[h].bytes = bytes;
+}
+int dos_call_copy(Cpu *c, u64 t) {
+  unsigned h = ((u32)t * 2654435761u) >> 19 & (COPIES - 1);
+  for (unsigned k = 0; k < 16; k++) {
+    unsigned s = (h + k) & (COPIES - 1);
+    if (!copies[s].bytes) return 0;
+    if (copies[s].dst != (u32)t) continue;
+    int i = rt_fn_index(copies[s].src); if (i < 0) return 0;
+    // (the copy still holds the routine: its first bytes are the original's, which its patched fields come after)
+    if (M32((u32)t) != M32(copies[s].src)) return 0;
+    u32 saved = dos_code_delta; dos_code_delta = (u32)t - copies[s].src;
+    fn_ptrs[i](c);
+    dos_code_delta = saved;
+    return 1;
+  }
+  return 0;
+}

@@ -40,10 +40,18 @@ u64 rt_valloc(u64 size, u64 align) {
 void rt_vfree(u64 a) { free((void *)(uptr)a); }   // (a host address: the same as GP(a) where guest addresses are)
 
 // ---- lifted functions: an indirect call or jump finds its target by address ----
+int rt_fn_index(u64 t) {
+  unsigned lo = 0, hi = fn_count;
+  while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
+  return lo < fn_count && fn_addrs[lo] == t ? (int)lo : -1;
+}
 void rt_dispatch(Cpu *c, u64 t) {
   unsigned lo = 0, hi = fn_count;
   while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
   if (lo < fn_count && fn_addrs[lo] == t) { fn_ptrs[lo](c); return; }
+#ifdef GUEST_DOS
+  if (dos_call_copy(c, t)) return;
+#endif
 #if GUEST_BITS == 32 && defined(__wasm__)
   // what is there (code the program made or loaded, or a pointer gone wrong) and the registers, to tell which
   if (t + 16 <= __builtin_wasm_memory_size(0) * 65536ull) {

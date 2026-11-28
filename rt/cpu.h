@@ -210,7 +210,14 @@ void dos_poll(struct Cpu *c);
 void dos_ret_int(Cpu *c, u32 stub); void dos_iret(Cpu *c); void dos_divide_error(Cpu *c, u32 ip, u32 next); int dos_is_stub(u32 a); void dos_stub(Cpu *c, u32 a);
 // a `ret` to an `int n; ret` stub (Watcom's int386x pushes the address of one and returns to it): the interrupt, then the
 // stub's own return (to where the lifted caller goes on)
-static inline void dos_ret(Cpu *c, u32 t) { if (__builtin_expect(t < 0xFFFFFFF0u && M8(t) == 0xCD && M8(t + 2) == 0xC3, 0)) dos_ret_int(c, t); }
+extern u32 dos_rt;   // where the last `ret` went (the lifter's dos_unwound)
+static inline void dos_ret(Cpu *c, u32 t) { dos_rt = t; if (__builtin_expect(t < 0xFFFFFFF0u && M8(t) == 0xCD && M8(t + 2) == 0xC3, 0)) dos_ret_int(c, t); }
+// code a program copies and runs where it copied it (Daggerfall's lighting: a routine patched, then copied to the
+// heap, once per light): a `rep movs` from a lifted function's first byte is noted, and a call into the copy runs the
+// function lifted from the original, its patched fields read from the copy (dos_code_delta: copy - original)
+extern u32 dos_code_delta;
+void dos_note_copy(u32 dst, u32 src, u32 bytes);
+int dos_call_copy(struct Cpu *c, u64 t);
 #define DOS_POLL() do { if (__builtin_expect(--dos_budget < 0, 0)) dos_poll(c); } while (0)
 #endif
 
@@ -486,8 +493,9 @@ static inline void rep_stos(Cpu *c, u8 df, u32 size) {
 // a DOS app's `rep movs` and `rep stos`: ES:EDI and the source's segment (their bases are 0 in a flat program)
 static inline void dos_rep_movs(Cpu *c, u8 df, u32 size, u64 src_base) {
   u64 eb = c->sb[0];
-  if (!eb && !src_base) { rep_movs(c, df, size); return; }
   u32 n = (u32)R[RCX], di = (u32)R[RDI], si = (u32)R[RSI]; s32 d = df ? -(s32)size : (s32)size;
+  if (!df && n * size >= 8) dos_note_copy((u32)(di + eb), (u32)(si + src_base), n * size);
+  if (!eb && !src_base) { rep_movs(c, df, size); return; }
   for (u32 k = 0; k < n; k++) { u32 a = (u32)(di + eb), b = (u32)(si + src_base);
     if (size == 1) M8(a) = M8(b); else if (size == 2) M16(a) = M16(b); else M32(a) = M32(b); di += d; si += d; }
   R[RCX] = 0; R[RDI] = di; R[RSI] = si;
