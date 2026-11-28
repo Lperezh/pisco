@@ -135,7 +135,7 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dropping'); const f = e.dataTransfer.files[0]; if (f) consider(f).catch((err) => say(err.message, 'bad')); });
 
   // ---- snapshots: on request, now and then (autosave), and when the page is hidden ----
-  let current = null, started = null, waiting = [];   // the snapshot this run went on from (then its own last); who waits for the next
+  let current = null, started = null, waiting = [], saveChain = Promise.resolve();   // the snapshot this run went on from (then its own last); who waits for the next
   const snapshot = (note = '') => new Promise((resolve, reject) => { if (!request()) { reject(new Error('the machine is not running yet')); return; } waiting.push({ note, resolve, reject, t: performance.now() }); });
   const autosave = +(q.get('autosave') ?? 15);
   let lastSave = performance.now(), saving = false;
@@ -223,8 +223,11 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
     // the console's first output after going on: the end of the stages (times), on screen
     output() { if (times.output === undefined && current) { times.output = performance.now(); teleport.firstOutput(times); } },   // (ms since the page was opened)
     // the worker's snapshot (host_snapshot): kept in the file, its parent the snapshot this run went on from (or its last)
-    async save(s) {
-      const w = waiting.shift(), ts = performance.now();
+    save(s) { const w = waiting.shift(); return (saveChain = saveChain.catch(() => {}).then(() => keep(s, w))); },
+  };
+  // one snapshot written at a time (each is one transaction)
+  async function keep(s, w) {
+      const ts = performance.now();
       try {
         if (turso) await db.pull();   // (has the machine moved to another device since?)
         const id = await saveSnapshot(afs, { ...s, parent: current, note: w?.note || '', host, image: { digest: image.digest, name: image.settings.name } }, { log: say, device });
@@ -238,6 +241,5 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
       } catch (e) {
         if (e.code === 'MOVED') { await draw(); teleport.movedAway(e.lease); w?.reject(e); return null; }   // (not kept: the machine runs elsewhere)
         w?.reject(e); throw e; }
-    },
-  };
+  }
 }

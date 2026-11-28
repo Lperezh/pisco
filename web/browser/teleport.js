@@ -86,9 +86,10 @@ export function startTeleport(s) {
     show(el('h2', { textContent: 'Taking it back…' }), el('div', { className: 'dim', textContent: 'the other device snapshots and hands it over' }));
     poll(async () => {
       const l = await read();
-      const go = () => (turso ? leave({ room, at: l.snapshot }) : leave({ room, at: l.snapshot, state_url: new URL(`/state/${roomDb()}`, location.href).href }));
-      if (l?.holder === device) go();
-      else if (performance.now() - t > 6000) { await update(() => ({ holder: device, holderHost: host, want: null, click: Date.now(), arrived: null })); go(); }   // (no answer: taken from the last state it kept)
+      // (at: the snapshot handed over; none: where the machine is, its newest snapshot)
+      const go = (at) => leave({ room, ...(at ? { at } : {}), ...(turso ? {} : { state_url: new URL(`/state/${roomDb()}`, location.href).href }) });
+      if (l?.holder === device) go(l.snapshot);
+      else if (performance.now() - t > 15000) { await update(() => ({ holder: device, holderHost: host, want: null, click: Date.now(), arrived: null })); go(null); }   // (no answer: taken from the last state it kept)
     });
   }
 

@@ -23,14 +23,14 @@ now() { echo $(( $(date +%s%N) / 1000000 )); }
 
 # 1. the page: a shell's file and variable, a snapshot into OPFS, pushed to the server
 t=$(now)
-page page-boot PAGE='state=continue&fresh=1&snapshot_on=PAGE_SNAP&push=1' TYPE_ON='init process|job control' TYPE_AT=2 \
+page page-boot PAGE='state=continue&autosave=0&fresh=1&snapshot_on=PAGE_SNAP&push=1' TYPE_ON='init process|job control' TYPE_AT=2 \
   TYPE=$'mount -t devtmpfs dev /dev; mount -t proc proc /proc; cd /tmp; echo "written in the page" > note; X=page\necho PAGE""_SNAP\n' END_ON='^state: pushed'
-grep -q '^state: pushed pisco-continue.db' $d/page-boot.txt && [ -s $db ] || fail "the page pushed no state ($d/page-boot.txt)"
+grep -q '^state: pushed .* as pisco-continue.db' $d/page-boot.txt && [ -s $db ] || fail "the page pushed no state ($d/page-boot.txt)"
 echo "the page: booted, snapshotted and pushed $(du -k $db | cut -f1) KiB in $(secs $t) ms ($(grep -o 'snapshot [0-9T-]*-[0-9a-f]*: [0-9]* chunks.*' $d/page-boot.txt | head -1))"
 
 # 2. Chrome again, the same profile: the page goes on from its file in OPFS
 t=$(now)
-page page-reload PAGE='state=continue' TYPE_ON='^state: snapshot .* chunks read' TYPE_AT=3 \
+page page-reload PAGE='state=continue&autosave=0' TYPE_ON='^state: snapshot .* chunks read' TYPE_AT=3 \
   TYPE=$'echo "AGAIN $(cat note) X=$X in $(pwd)"\n' END_ON='^AGAIN written in the page'
 grep -q '^AGAIN written in the page X=page in /tmp' $d/page-reload.txt || fail "the page did not go on from OPFS ($d/page-reload.txt)"
 echo "the page again: went on from OPFS in $(secs $t) ms"
@@ -48,7 +48,7 @@ echo "Node: went on from the page's snapshot, snapshotted again, in $(secs $t) m
 
 # 4. the page pulls Node's file and goes on from it
 t=$(now)
-page page-pull PAGE='state=continue&pull=1' TYPE_ON='^state: snapshot .* chunks read' TYPE_AT=3 \
+page page-pull PAGE='state=continue&autosave=0&pull=1' TYPE_ON='^state: snapshot .* chunks read' TYPE_AT=3 \
   TYPE=$'echo "PAGE_SEES $(cat note) + $(cat note2)"\n' END_ON='^PAGE_SEES written in the page \+ written in node'
 grep -q '^PAGE_SEES written in the page + written in node' $d/page-pull.txt || fail "the page did not go on from Node's snapshot ($d/page-pull.txt)"
 grep -q 'from node' $d/page-pull.txt || fail "the page's snapshot was not Node's ($d/page-pull.txt)"
