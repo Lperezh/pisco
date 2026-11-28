@@ -2169,13 +2169,17 @@ impl Emit<'_> {
             let loads_ds = f.insns.values().any(|i| matches!(i.mnemonic(), Mnemonic::Lds) || (matches!(i.mnemonic(), Mnemonic::Mov | Mnemonic::Pop) && i.op_count() > 0 && i.op_kind(0) == OpKind::Register && i.op0_register() == Register::DS));
             DOS_DS.with(|d| d.set(loads_ds));
         }
+        // instructions that overlap (a jump into the middle of another, Watcom's `test ax, imm` that hides a `mov` in its
+        // immediate): the one before falls through to an instruction further on, which then needs a label
+        let mut joins: BTreeSet<u64> = BTreeSet::new();
+        { let mut prev = 0; for (&ip, i) in &f.insns { if prev != 0 && prev != ip && f.insns.contains_key(&prev) { joins.insert(prev); } prev = i.next_ip(); } }
         let mut prev_next = 0;
         for (&ip, i) in &f.insns {
             // a gap in the decoded code: the block before it must not run into this one
             if prev_next != 0 && prev_next != ip {
-                writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap();
+                if joins.contains(&prev_next) { writeln!(s, "goto L_{prev_next:x};").unwrap(); } else { writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap(); }
             }
-            if f.leaders.contains(&ip) {
+            if f.leaders.contains(&ip) || joins.contains(&ip) {
                 writeln!(s, "L_{ip:x}:;").unwrap();
                 if self.trace_pc { writeln!(s, "rt_pc(c,0x{ip:x}u);").unwrap(); }
             }
