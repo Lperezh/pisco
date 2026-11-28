@@ -229,8 +229,5 @@ hosts log it (`out/images/linux`, 4430 wasm pages, a machine busy with other bui
 - **Turso's cloud** was not checked; the same code takes its `libsql://` URL and `SW_STATE_TOKEN`.
 - **Old chunks are never deleted**, and every device pulls every snapshot of the file (sync's partial bootstrap is
   experimental and was not tried).
-- **A write just after going on from a snapshot** (`echo two >> note`) was not seen by a `cat` right after it in the
-  same run, in Node with no sync at all; the next run saw it. Neither was a page's append seen by Node going on from
-  the page's snapshot. That is the machine's going on, not the file's sync, and was left to the runtime.
 - **A hop under 3 s**: about 6 s for the lifted Linux here, most of it the receiving device's going on (above).
 - **Snapshots are not merged**: two branches are two memories, and a host picks one.
