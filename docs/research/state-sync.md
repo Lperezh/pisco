@@ -191,11 +191,46 @@ to about 9 KiB, as a kernel's do), one server on this machine:
   `atime` (agentfs-sdk's `readFile` writes it, so every file read is a row to push).
 - **A push costs about 1.75 times the data**: base64 (4/3), and each row's statement and column names in JSON.
 - **A pull costs about 4 times the data**: it fetches whole pages, the B-tree pages the new rows went into.
+- **A device's pull after its own push brings that push back**: the server's pages it rewrote (2.4 MiB pulled after
+  a 2.4 MiB push, in a test of its own). So a host pulls right after it pushes (its "echo"), off the way of its next
+  going on.
+
+### The lifted Linux, two devices in Node, and the page
+
+The image `pisco build recipes/linux` makes (a shell, `/tmp` written in), one server on this machine, each stage as the
+hosts log it (`out/images/linux`, 4430 wasm pages, a machine busy with other builds):
+
+| Stage | First snapshot | A snapshot after a command |
+|---|---|---|
+| capture (the memory's chunks copied) | 727 chunks, 1404 ms | 730 chunks, 810-1254 ms |
+| save (hashed, gzipped, written) | 487 new, 8.6 MiB gzipped, 10.2 s | 56-71 new, 0.2 MiB gzipped, 423-567 ms |
+| push | 13.6 MiB, 3062 ms | 0.6 MiB, 127-184 ms |
+| the other device's pull | 10.2 MiB, 478 ms (its bootstrap) | 0.7 MiB, 390 ms |
+| its read of the snapshot | 727 chunks, 686 ms | 730 chunks, 691 ms |
+| from the pull to the machine's first output | 3.7 s | 4.8 s |
+
+- **A hop is about 6 s here, and the network is not what takes it**: the sending device's capture and save take
+  1.2-1.8 s, push and pull 0.5 s for 0.6 and 0.7 MiB, and the receiving device needs 2.5-3.7 s more after its read until
+  the machine prints (its module instantiated, the memory put back, the shell scheduled again). That last stage is
+  what a hop under 3 s has to cut first; then the capture (a scan of 4430 pages for the non-zero ones).
+- **Over a real network** the push is the stage that grows: 0.6 MiB up is 0.5 s at 10 Mbit/s, the pull's 0.7 MiB down
+  less on most links. Turso's cloud was not measured.
+- **The page** (headless Chrome, `&turso=` below tools/serve.mjs's `/sync`) went on from Node's snapshot (its pull and
+  read of 727 chunks: 3.0 s, the bootstrap included), ran a command, snapshotted (73 new chunks, 0.2 MiB gzipped, in
+  1.6 s) and pushed 0.60 MiB; Node then went on from the page's snapshot, its first output 2.8 s after its pull began.
+- The same with the smaller `linux-demo` image (380 chunks): push 0.4-0.5 MiB in 93-95 ms, pull 0.5 MiB in 191 ms,
+  first output 1.3-1.7 s after the pull began.
+- **Synthetic, 64 MiB of memory** (1024 chunks), 35 chunks changed (0.31 MB gzipped): save 150-480 ms, push 0.64 MiB
+  in 43-128 ms, pull 0.88 MiB in 21-198 ms, the snapshot read and gunzipped in 310-1060 ms. Node's zlib gunzips a chunk
+  in a fifth of the time of the streams (`useGzip`).
 
 ## What was not done
 
 - **Turso's cloud** was not checked; the same code takes its `libsql://` URL and `SW_STATE_TOKEN`.
 - **Old chunks are never deleted**, and every device pulls every snapshot of the file (sync's partial bootstrap is
   experimental and was not tried).
-- **A restore moves a device's head locally**; it reaches the server with the device's next snapshot.
+- **A write just after going on from a snapshot** (`echo two >> note`) was not seen by a `cat` right after it in the
+  same run, in Node with no sync at all; the next run saw it. Neither was a page's append seen by Node going on from
+  the page's snapshot. That is the machine's going on, not the file's sync, and was left to the runtime.
+- **A hop under 3 s**: about 6 s for the lifted Linux here, most of it the receiving device's going on (above).
 - **Snapshots are not merged**: two branches are two memories, and a host picks one.
