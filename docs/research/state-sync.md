@@ -106,8 +106,10 @@ snapshots, pushes and pulls:
 
 - **The numbers** are in [2^52, 2^52 + 2^51): above what AgentFS gives itself, exact as JavaScript numbers (which
   agentfs-sdk reads them as), and with 2^51 left above them, since `AUTOINCREMENT` goes on from the largest number used
-  (a replica's `sqlite_sequence` showed 8.99e15 for `fs_inode` with hashes up to 2^53). Anything else that writes
-  AgentFS through the SDK on two replicas (a guest's files, say) still gets the engine's numbers and collides. A path whose number is
+  (a replica's `sqlite_sequence` showed 8.99e15 for `fs_inode` with hashes up to 2^53). An app's saves (S1,
+  [game-state.md](game-state.md)) are written the same way: a file saved on two devices is one row, the last push's,
+  and files saved on one device are kept on both (tests/sync.mjs). Anything else that writes AgentFS through the SDK on
+  two replicas (a guest's files, say) still gets the engine's numbers and collides. A path whose number is
   taken by another file gets the next hash (`path#1`, ...). AgentFS's CLI reads such a file: `agentfs fs <file> ls`,
   `cat` of a manifest and `timeline` work.
 - **The snapshots are a tree**, and a snapshot's `parent` is now the snapshot the run went on from (S0 took the head

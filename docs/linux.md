@@ -399,7 +399,8 @@ what unkernel and AgentFS taught: [research/state-as-a-file.md](research/state-a
   ends the run. The page keeps `pisco-<image>.db` in OPFS, with a panel to take a snapshot, go back to any snapshot,
   push the file to the server or pull one from it (`tools/serve.mjs --states <dir>`, the folder Node's runs read), and
   download or open the file. With `SW_STATE_URL` (Node) or `&turso=<url>` (the page) the file is a replica of a
-  database in Turso's cloud; that is wired but not checked yet.
+  database on a Turso sync server: checked against `tursodb --sync-server` on this machine (S2, below), not yet
+  against Turso's cloud.
 
 ```sh
 tools/setup-agentfs.sh                                   # out/npm: agentfs-sdk, Turso's engines, the page's bundle
@@ -425,7 +426,8 @@ protocol, its conflicts and the measurements: [research/state-sync.md](research/
   that go on from one snapshot make two branches, both kept. A run goes on from the newest, and lists the others
   (`SW_SNAPSHOT_AT=<id>` picks one); the page's panel marks them (⑂) with the devices whose head each is.
 - **Every row is numbered by what it is** (a file's inode by its path's hash), because sync pushes rows as upserts
-  and the last push wins: AgentFS's own numbering made one device's snapshot overwrite the other's.
+  and the last push wins: AgentFS's own numbering made one device's snapshot overwrite the other's. An app's saves
+  (S1) are numbered the same way, so a file saved on two devices is the last push's, and Node pushes after each save.
 
 `tests/run.sh sync` checks it: two replicas in Node, the test kernel snapshotted on one device and gone on from on
 another, and the page's replica in headless Chrome.
@@ -471,3 +473,4 @@ another, and the page's replica in headless Chrome.
 | K14 | a network: virtio's network device, unkernel's network stack in Node; a lease, a name and a page fetched | done |
 | S0 | the machine's state as one file: a running Linux snapshotted into an AgentFS database and gone on from it in another process, Node or the page | done (a proof of concept) |
 | S1 | an app's saves in the same file: what a Windows or console app keeps, as AgentFS files under `/saves/<app>/` ([research/game-state.md](research/game-state.md)) | done |
+| S2 | the file synced between devices through a Turso sync server: rows numbered by what they are, snapshots a tree of branches, a lease for the handoff, a plain `.db` exported and imported ([research/state-sync.md](research/state-sync.md)) | done (this machine's server; Turso's cloud not checked) |
