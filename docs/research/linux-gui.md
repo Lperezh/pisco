@@ -263,7 +263,12 @@ on it:
   of that image), lifts the image again and replaces the module, and the page registers the new one in the old
   one's place (the same code at the same addresses). Meanwhile a clean task goes to qemu-user and another sleeps
   and asks again. Tried with harfbuzz lifted by the old lifter: JWM slept through the lift (21 minutes, on a
-  machine compiling two other libraries) and came up.
+  machine compiling two other libraries) and came up. It caught a second miss on its own a run later: a `switch` case of harfbuzz
+  (`mov eax,ebx; shr eax,8; cmp ebx,0x20ff; ja default; ... jmp rax`), whose table the lifter had not bounded
+  because the compare is on the register the index is computed from, before it. The lifter now follows that too
+  (the steps from the compared register's last write to the compare, a few plain instructions with nothing
+  branching into them): 9 more tables in the 81 cached libraries (harfbuzz 7, freetype and fribidi 1 each), none lost. While a task sleeps through such a lift it may hold the X
+  server grabbed (JWM reparenting a window): the other clients wait with it.
 - **A large library's lift is heavy on the host.** A 3.6 MB library (1.2 million instructions) is 16 units of
   5.5 MB of C, each 1.6 GB and 4 to 50 minutes in clang; four at once on 8 GB had one killed, which ended the lift
   after 37 minutes (lift-side.sh now runs no more compiles than 2 GiB slots available).

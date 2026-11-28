@@ -566,9 +566,28 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             if i.mnemonic() != Mnemonic::Cmp || i.op_kind(0) != OpKind::Register || !is_imm(i.op_kind(1)) || c + 1 >= at_load { continue; }
             let max = match fwd[c + 1].mnemonic() { Mnemonic::Jae | Mnemonic::Jb => i.immediate(1).wrapping_sub(1), Mnemonic::Ja | Mnemonic::Jbe => i.immediate(1), _ => continue };
             let mut vals: std::collections::HashMap<Register, u64> = std::collections::HashMap::new();
-            vals.insert(i.op0_register().full_register(), max);
-            for j in &fwd[c + 2..at_load] {
-                if j.op_count() == 0 || j.op_kind(0) != OpKind::Register { continue; }
+            // the index may be computed from the compared register before the compare (GCC, harfbuzz's
+            // `mov eax,ebx; shr eax,8; cmp ebx,0x20ff; ja default; ... movsxd rax,[rdx+rax*4]`): the steps from the
+            // last write of that register (a few plain instructions back), the compared maximum holding all along
+            let creg = i.op0_register().full_register();
+            let mut s = c;
+            while s > 0 && c - s < 12 {
+                let j = fwd[s - 1];
+                let plain = j.flow_control() == FlowControl::ConditionalBranch || (j.flow_control() == FlowControl::Next && matches!(j.mnemonic(),
+                    Mnemonic::Mov | Mnemonic::Movzx | Mnemonic::Movsx | Mnemonic::Movsxd | Mnemonic::Lea | Mnemonic::And | Mnemonic::Shr | Mnemonic::Shl
+                    | Mnemonic::Sar | Mnemonic::Add | Mnemonic::Sub | Mnemonic::Or | Mnemonic::Xor | Mnemonic::Cmp | Mnemonic::Test | Mnemonic::Inc | Mnemonic::Dec));
+                let writes = j.flow_control() == FlowControl::Next && j.op_count() > 0 && j.op_kind(0) == OpKind::Register
+                    && j.op0_register().full_register() == creg && !matches!(j.mnemonic(), Mnemonic::Cmp | Mnemonic::Test);
+                // (a branch into the window from elsewhere, or over part of it, would bring other values: it ends here)
+                let into = |lo: u64, hi: u64| insns.values().any(|b| matches!(b.flow_control(), FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch) && is_near(b) && b.near_branch_target() > lo && b.near_branch_target() <= hi);
+                let over = j.flow_control() == FlowControl::ConditionalBranch && is_near(j) && j.near_branch_target() > j.ip() && j.near_branch_target() <= at;
+                if !plain || writes || over || into(j.ip(), fwd[c].ip()) { break; }
+                s -= 1;
+            }
+            vals.insert(creg, max);
+            for (k, j) in fwd[s..at_load].iter().enumerate() {
+                if s + k == c || s + k == c + 1 { continue; }   // (the compare and its branch)
+                if j.op_count() == 0 || j.op_kind(0) != OpKind::Register || matches!(j.mnemonic(), Mnemonic::Cmp | Mnemonic::Test) { continue; }
                 let d = j.op0_register().full_register();
                 let src = |n: u32| if j.op_kind(n) == OpKind::Register { vals.get(&j.op_register(n).full_register()).copied() } else { None };
                 let v = match j.mnemonic() {
