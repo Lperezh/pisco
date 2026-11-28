@@ -90,7 +90,7 @@ static void grow(int i) {
   Tip *t = &p->tip[k]; r = rnd(&p->rng);
   int dx = r % 4 == 0 ? -1 : r % 4 == 1 ? 1 : 0, nx = t->x + dx, ny = t->y - 1, height = GROUND - ny;
   p->age++;
-  if (!empty(nx, ny) || (height > 3 && (r >> 8) % 9 == 0) || p->age > 60) {   // it blooms where it is
+  if (!empty(nx, ny) || (height > 5 && (r >> 8) % 14 == 0) || p->age > 90) {   // it blooms where it is
     if (t->y < GROUND) put(t->x, t->y, p->flower, p->colour, i); else if (empty(t->x, GROUND - 1)) put(t->x, GROUND - 1, p->flower, p->colour, i);
     t->on = 0; g.blooms++; return;
   }
@@ -177,8 +177,10 @@ int main(int argc, char **argv) {
     if (t >= next) { tick(); frames++; next += FRAME_MS; if (next < t) next = t + FRAME_MS; draw(g.frame % KEYFRAME == 0); continue; }
     struct pollfd pf = { 0, POLLIN, 0 };   // (keys, until the input ends: then only the clock)
     if (poll(&pf, eof ? 0 : 1, (int)(next - t)) <= 0 || !(pf.revents & (POLLIN | POLLHUP))) continue;
-    unsigned char k[16]; ssize_t n = read(0, k, sizeof k); int redraw = 0;
-    if (n <= 0) { eof = 1; continue; }
+    // a byte at a time, up to the key that ends it: what was typed after it is the shell's
+    unsigned char k[16]; ssize_t n = 0; int redraw = 0;
+    while (n < (ssize_t)sizeof k && read(0, k + n, 1) == 1) if (strchr("sq\003", k[n++]) && (n < 2 || k[n - 2] != '[')) break;
+    if (n == 0) { eof = 1; continue; }
     for (ssize_t i = 0; i < n; i++) {
       unsigned char c = k[i];
       if (c == 27 && i + 2 < n && k[i + 1] == '[') { c = k[i + 2]; i += 2; c = c == 'D' ? 'h' : c == 'C' ? 'l' : c == 'A' ? 'k' : 0; }
