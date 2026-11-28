@@ -15,6 +15,8 @@
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
 //   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter (a machine's
 //   console, rt/microvm-x64)
+//   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
+//   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os';
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
 import { isImageDir } from '../web/image.mjs';
@@ -38,7 +40,7 @@ const keepProfile = !!process.env.CHROME_PROFILE;
 const profile = keepProfile ? path.resolve(process.env.CHROME_PROFILE) : fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-chrome-'));
 fs.mkdirSync(profile, { recursive: true });
 const gpuFlags = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--use-gl=angle', '--autoplay-policy=no-user-gesture-required'];
-const chrome = spawn('google-chrome', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...gpuFlags, 'about:blank'], { stdio: 'ignore' });
+const chrome = spawn('google-chrome', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
 let ending = false;
 const done = async (code) => {
   if (ending) return; ending = true;
