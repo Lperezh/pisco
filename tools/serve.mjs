@@ -202,9 +202,14 @@ http.createServer(async (req, res) => {
   if (query === '?exec') { fs.stat(file, (err, st) => res.writeHead(200, head).end(err || st.isDirectory() ? '-1' : st.mode & 0o100 ? '1' : '0')); return; }
   if (query === '?list') { fs.readdir(file, { withFileTypes: true }, (err, es) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(es.map((e) => e.name + (e.isDirectory() ? '/' : '') + '\n').join('')); }); return; }
   if (/\/blobs\/sha256\/[0-9a-f]{64}$/.test(file)) { serveBlob(req, res, file, head); return; }
-  fs.stat(file, (err, st) => {
+  fs.stat(file, async (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
-    res.writeHead(200, { ...head, 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size });
-    fs.createReadStream(file).pipe(res);
+    // a large file (the page's AgentFS bundle: 16 MB, 4 brotli) compressed when the browser takes it, once for its
+    // path, size and time
+    const accept = req.headers['accept-encoding'] || '', enc = st.size >= 65536 ? (/\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null) : null;
+    let send = file, h = { ...head, 'Content-Type': types[path.extname(file)] || 'application/octet-stream' };
+    if (enc) { try { send = await compressedBlob(file, crypto.createHash('sha256').update(`${file}:${st.size}:${st.mtimeMs}`).digest('hex'), enc === 'br'); h = { ...h, 'Content-Encoding': enc, Vary: 'Accept-Encoding' }; } catch (e) { console.error(`serve: ${e.message}`); } }
+    res.writeHead(200, { ...h, 'Content-Length': fs.statSync(send).size });
+    if (req.method === 'HEAD') res.end(); else fs.createReadStream(send).pipe(res);
   });
 }).listen(+port, '127.0.0.1');
