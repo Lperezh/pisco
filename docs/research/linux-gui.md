@@ -223,7 +223,10 @@ on it:
 - **Differential testing (P0): the first tier is a ready oracle.** The flags bug of tabc-pisco.md (one TLS handshake
   in three) took hours to find. The guest now holds qemu-user beside the lifted code: running a program both ways
   and comparing its output, or its registers at each system call, is a few lines in the runtime. That is cheaper
-  than KVM and FEX as oracles and runs where the bugs show, in the browser.
+  than KVM and FEX as oracles and runs where the bugs show, in the browser. It found the font bug: a small
+  program run lifted and on qemu-user in the same guest, the same libraries, split it in four runs (libXfont2 fine,
+  zlib fine, zlib under SIGALRM wrong), where reading the lifted libXfont2 had found nothing in a day. A harness
+  per library, run both ways, is the cheapest oracle there is.
 - **Register summaries (P0): yes; calls are the gap left.** Lifted code beats kwemu on loops (2.6 to 4.8 times) and
   loses on call-heavy code (fib, 72 ms against 53). That is what register summaries address.
 - **ABI thunks (P1): for graphics first.** In Linux the thunk that pays is the GPU: unkernel already forwards GL
@@ -233,8 +236,14 @@ on it:
   libcrypto 7.5 min), not running. Three things cut it, in order of effect: (1) a shared cache of lifted modules,
   keyed by the image's sha256, so that Alpine's libcrypto is lifted once for everyone (the canonical library images
   of section 3 make the key the same in every program); (2) the first tier (section 2), so that nobody waits; (3)
-  a faster lift for the first run (`-O1`, or a split that keeps every compiler busy: one part of libcrypto took
-  8 minutes alone).
+  a faster lift for the first run (a split that keeps every compiler busy: one part of libcrypto took 8 minutes
+  alone; `-O1` saves only 12 % of clang's time, which no one pass dominates).
+- **What the roadmap misses too: a lift is never complete, so recovery must be built in.** Static discovery misses
+  code (an address taken past a call that does not return, a `switch` bounded through another register); each
+  miss was a SIGILL. Lifting again with the address, the task asleep meanwhile, and keeping the address for every
+  later lift turns a crash into a wait, and a shared cache turns that wait into one person's, once. The same holds
+  for the ABI between two kernels' views of a task: the red zone was a contract (x86-64's) the arm64 kernel did
+  not know, and nothing but a signal at the wrong instruction showed it.
 - **Defer KVM, FEX and Box64, libkrun, native relinking** for the browser: none runs there. They belong to a native
   host, which [hosts.md](../hosts.md) already weighs.
 
