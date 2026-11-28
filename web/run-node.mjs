@@ -6,8 +6,9 @@
 // are the host's too. SW_DUMP_RAW=<file> writes each presented frame as packed RGBA (ffmpeg: -f rawvideo -pix_fmt rgba);
 // SW_KEYS=<json> is a scripted keyboard ([[ms, code, keyCode, down], ...], times on the virtual clock, as tools/run-chrome.mjs);
 // SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file> (a machine): its state, an AgentFS database (web/state.mjs): the run
-// goes on from its last snapshot when it has one, and Ctrl-] in a terminal takes one before the run ends (SW_SNAPSHOT_ON=<text>: when
-// the console prints that text, a snapshot, then the end; SW_SNAPSHOT_AT=<id>: another snapshot than the last; SW_FRESH=1: boot). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
+// goes on from its newest branch's snapshot when it has one, and Ctrl-] in a terminal takes one before the run ends (SW_SNAPSHOT_ON=<text>:
+// when the console prints that text, a snapshot, then the end; SW_SNAPSHOT_AT=<id>: another snapshot; SW_FRESH=1: boot; SW_STATE_URL:
+// the file is a replica of a database on a Turso sync server; SW_STATE_DEVICE: this device's name in the file). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
 // The main thread only supervises: the app's threads (its main thread too) run in workers, so an exit
 // from any of them ends the process even while others are blocked.
@@ -20,20 +21,40 @@ import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
 import { createKernel, processImports } from './kernel.mjs';
 import { loadSide } from './side.mjs';
 import { programImage } from './lift.mjs';
-import { captureMemory, restoreMemory, saveSnapshot, loadSnapshot, noteRestore, useBuffer } from './state.mjs';
+import { captureMemory, restoreMemory, saveSnapshot, loadSnapshot, listBranches, noteRestore, importState, forAgentFS, useBuffer } from './state.mjs';
+import os from 'node:os';
+import { createHash } from 'node:crypto';
 // the AgentFS SDK (npm agentfs-sdk, on Turso's engine): installed outside the repository by tools/setup-agentfs.sh.
-// With SW_STATE_URL (and SW_STATE_TOKEN), the file is a replica of a database in Turso's cloud: pulled first, pushed
-// after each snapshot (@tursodatabase/sync)
+// With SW_STATE_URL (and SW_STATE_TOKEN), the file is a replica of a database on a Turso sync server (Turso's cloud, or
+// tools/setup-turso.sh's for this machine): pulled first, pushed after each snapshot (@tursodatabase/sync). A file that
+// is not a replica yet is kept beside it (<file>.local.db) and its snapshots are imported into the replica
 const npm = process.env.PISCO_NPM || new URL('../out/npm/node_modules/', import.meta.url).href;
 let stateSync = null;
-const openState = async (file) => {
+// this device, in the file's heads (machine:head:<device>): SW_STATE_DEVICE, or this machine's name and the file's path
+const stateDevice = (file) => process.env.SW_STATE_DEVICE || `${os.hostname().split('.')[0]}-${createHash('sha256').update(path.resolve(file)).digest('hex').slice(0, 6)}`;
+const openState = async (file, say) => {
   const sdk = await import(npm + 'agentfs-sdk/dist/index_node.js');
   useBuffer((u8) => Buffer.from(u8.buffer, u8.byteOffset, u8.length));
-  if (!process.env.SW_STATE_URL) return sdk.AgentFS.open({ path: path.resolve(file) });
+  file = path.resolve(file);
+  if (!process.env.SW_STATE_URL) return sdk.AgentFS.open({ path: file });
+  // (a file that is not a replica would be replaced by the remote's database: it is moved aside first)
+  let local = null;
+  if (fs.existsSync(file) && !fs.existsSync(`${file}-info`)) {
+    local = `${file}.local.db`; if (fs.existsSync(local)) { say(`${file} is not a replica of ${process.env.SW_STATE_URL}, and ${local} is there already`); process.exit(2); }
+    for (const x of ['', '-wal', '-shm']) if (fs.existsSync(file + x)) fs.renameSync(file + x, local + x);
+  }
   const { connect } = await import(npm + '@tursodatabase/sync/dist/promise.js');
-  stateSync = await connect({ path: path.resolve(file), url: process.env.SW_STATE_URL, authToken: process.env.SW_STATE_TOKEN, clientName: 'pisco-node' });
+  const t = Date.now();
+  stateSync = await connect({ path: file, url: process.env.SW_STATE_URL, authToken: process.env.SW_STATE_TOKEN, clientName: 'pisco-node' });
   await stateSync.pull();
-  return sdk.AgentFS.openWith(stateSync);
+  say(`state: pulled from ${process.env.SW_STATE_URL}: ${((await stateSync.stats()).networkReceivedBytes / 1048576).toFixed(1)} MiB in ${Date.now() - t} ms`);
+  const afs = await sdk.AgentFS.openWith(forAgentFS(stateSync));
+  if (local) {
+    const old = await sdk.AgentFS.open({ path: local });
+    await importState(afs, old, { log: (s) => say(`state: ${local}: ${s}`) }); await old.close();
+    await stateSync.push(); say(`state: ${file} is now a replica of ${process.env.SW_STATE_URL}; what it was is in ${local}`);
+  }
+  return afs;
 };
 
 const EXIT = new BroadcastChannel('pisco-exit');
@@ -93,16 +114,21 @@ if (isMainThread) {
   // (raw; Ctrl-] ends the run), a pipe's bytes and then its end
   if (process.stdin.isTTY) env.SW_CONSOLE = 'tty';
   // SW_STATE: the machine's state file (web/state.mjs). A snapshot in it is where the run goes on from
-  const stateFile = process.env.SW_STATE || null, afs = stateFile ? await openState(stateFile) : null;
-  let restore = null, machineWorker = null;
+  const stateFile = process.env.SW_STATE || null, afs = stateFile ? await openState(stateFile, say) : null, device = stateFile ? stateDevice(stateFile) : null;
+  let restore = null, machineWorker = null, parent = null;   // (parent: the snapshot this run went on from, then its last)
   const stopAfter = new Int32Array(new SharedArrayBuffer(4));   // 1: the machine waits after its snapshot, and the run ends once it is kept
   if (afs && process.env.SW_FRESH !== '1') {
+    const branches = await listBranches(afs);
+    if (branches.length > 1 && !process.env.SW_SNAPSHOT_AT) {
+      say(`${stateFile} has ${branches.length} branches; going on from the newest (SW_SNAPSHOT_AT=<id> another):`);
+      for (const b of branches) say(`  ${b.id}  ${b.created.slice(0, 19)}Z by ${b.device || b.host}${b.devices.length ? ` (head of ${b.devices.join(', ')})` : ''}${b.fork ? `, parts at ${b.fork}` : ''}`);
+    }
     const got = await loadSnapshot(afs, process.env.SW_SNAPSHOT_AT || null, { log: say });
     if (got) {
       const m = got.manifest, img = { digest: image?.digest };
       if (image && m && (await import('./state.mjs').then((x) => x.readJSON(afs, '/machine/image.json')))?.digest !== img.digest) { say(`${stateFile} is the state of another image: SW_FRESH=1 boots this one`); process.exit(2); }
       restore = { pc: m.pc, pages: m.pages, chunks: got.chunks, screen: m.screen, side: m.side, id: m.id };
-      await noteRestore(afs, m.id, `node ${process.version} on ${process.platform}`);
+      await noteRestore(afs, m.id, `node ${process.version} on ${process.platform}`, { device }); parent = m.id;
     }
   }
   const takeSnapshot = (thenExit) => {
@@ -116,13 +142,12 @@ if (isMainThread) {
   let snapWord = 0, consoleRing = 0;
   // the file whole, its log written into it (one file to copy or push), before the run ends
   // (bounded: it can wait on a reader that never comes, and the file is whole without it: its log is beside it)
-  const checkpoint = () => Promise.race([afs.getDatabase().prepare('PRAGMA wal_checkpoint(TRUNCATE)').all().catch((e) => say(`state: ${e.message}`)), new Promise((r) => setTimeout(r, 3000))]);
+  const checkpoint = () => Promise.race([(stateSync ? stateSync.checkpoint() : afs.getDatabase().prepare('PRAGMA wal_checkpoint(TRUNCATE)').all()).catch((e) => say(`state: ${e.message}`)), new Promise((r) => setTimeout(r, 3000))]);
   const onSnapshot = (s) => { saving = saving.then(() => keep(s)); };
-  let current = restore?.id || null;   // (the snapshot this run went on from, then its own last: the next one's parent)
   const keep = async (s) => {
     try {
-      current = await saveSnapshot(afs, { ...s, parent: current, host: `node ${process.version} on ${process.platform}`, image: image ? { digest: image.digest, name: image.config.name } : null }, { log: say });
-      if (stateSync) { await stateSync.push(); say(`pushed to ${process.env.SW_STATE_URL}`); }
+      parent = await saveSnapshot(afs, { ...s, parent, host: `node ${process.version} on ${process.platform}`, image: image ? { digest: image.digest, name: image.config.name } : null }, { log: say, device });
+      if (stateSync) { const t = Date.now(), b = (await stateSync.stats()).networkSentBytes; await stateSync.push(); say(`pushed to ${process.env.SW_STATE_URL}: ${(((await stateSync.stats()).networkSentBytes - b) / 1048576).toFixed(1)} MiB in ${Date.now() - t} ms`); }
     } catch (e) { say(`snapshot: ${e.message}`); }
     if (Atomics.load(stopAfter, 0)) { if (process.stdin.isTTY) process.stdin.setRawMode(false); say(`the machine's state is in ${stateFile}: SW_STATE=${stateFile} goes on from it`); await checkpoint(); process.exit(0); }
   };

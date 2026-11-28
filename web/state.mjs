@@ -7,10 +7,13 @@
 //   /machine/image.json             the image the machine runs (its manifest's digest): a snapshot goes on only in it
 //   /machine/snapshots/<id>.json    a snapshot: where the CPU goes on (pc), the memory's size, its 64 KiB chunks by
 //                                   hash (the chunks of zeros left out), the console's last screen, its programs'
-//                                   modules in the order they were loaded, which host took it and when, its parent
+//                                   modules in the order they were loaded, which host and device took it and when,
+//                                   its parent (the snapshots are a tree: its leaves are the branches, listBranches)
 //   /machine/chunks/<sha256>        a chunk of memory, gzipped: kept once however many snapshots hold it
-//   kv machine:head                 the snapshot to go on from
+//   kv machine:head:<device>        where each device last was (a snapshot it took or went on from)
+//   kv machine:head                 the last snapshot taken (S0's files have only this one)
 //   tool_calls                      every snapshot and every restore, by which host
+// Every row is numbered so that two devices' replicas of one file can both write and push it (writer, below).
 //
 // The machine's side (rt/microvm-x64/snapshot.c): all it is is in the module's memory at the points it snapshots at.
 export const CHUNK = 65536;
@@ -42,30 +45,60 @@ export function restoreMemory(memory, pages, chunks) {
 const enc = new TextEncoder(), dec = new TextDecoder();
 const exists = async (afs, p) => { try { await afs.fs.access(p); return true; } catch { return false; } };
 export async function readJSON(afs, p) { try { return JSON.parse(dec.decode(await afs.fs.readFile(p))); } catch { return null; } }
-const writeJSON = (afs, p, v) => afs.fs.writeFile(p, toBuffer(enc.encode(JSON.stringify(v, null, 1))));
 let toBuffer = (u8) => u8;   // (Node's SDK wants a Buffer: state.mjs's caller says how to make one, useBuffer)
 export function useBuffer(from) { toBuffer = from; }
 
-// The chunks' files, written and read as AgentFS's own rows (the schema of its SPEC.md, as agentfs-sdk writes them: an
-// inode, its directory entry, its data in fs_config's chunk_size), with statements prepared once: through the SDK's
-// writeFile, each file is some twenty statements, and a snapshot is hundreds of files
-const FILE_MODE = 0o100644;
-async function chunkDir(afs) {
-  try { await afs.fs.mkdir('/machine'); } catch {}
-  try { await afs.fs.mkdir('/machine/chunks'); } catch {}
-  return (await afs.fs.stat('/machine/chunks')).ino;
+// A database of Turso's sync builds (@tursodatabase/sync in Node, sync-wasm in the page), made one agentfs-sdk can use:
+// their prepare() returns a promise (a remote write may need one), the SDK's callers want the statement itself. With
+// remote writes off, the statement is the local one, which their base class gives without a promise
+export function forAgentFS(db) {
+  if (typeof db.push !== 'function') return db;
+  const prepare = Object.getPrototypeOf(Object.getPrototypeOf(db)).prepare;
+  return new Proxy(db, { get: (t, k) => (k === 'prepare' ? (sql) => prepare.call(t, sql) : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
 }
-async function writeChunkFiles(afs, dir, files) {
+
+// Rows two devices can both write. Turso's sync pushes each changed row as an upsert by its primary key, and the last
+// push wins (docs/research/state-sync.md). AgentFS numbers inodes, directory entries and log rows by AUTOINCREMENT, so
+// two replicas that go on from the same file number their new rows alike, and one device's push overwrites the
+// other's: a chunk file's name over another chunk's data. So every row written here is numbered by what it is: a
+// file's inode (and its directory entry) by the hash of its path, the same on every device for the same file, and
+// different for different files; a log row by a random number. Both are in [2^52, 2^53): above any number AgentFS
+// gives itself in a file of this size, and exact in JavaScript's numbers, which the SDK reads them as
+const SPACE = 2 ** 52;
+const rowId = async (key) => SPACE + parseInt((await sha256(enc.encode(key))).slice(0, 13), 16);
+const randomId = () => SPACE + Number(crypto.getRandomValues(new BigUint64Array(1))[0] >> 12n);
+const FILE_MODE = 0o100644, DIR_MODE = 0o040755, ROOT = 1;
+async function writer(afs) {
   const db = afs.getDatabase(), now = Math.floor(Date.now() / 1000);
   const size = +((await db.prepare("SELECT value FROM fs_config WHERE key = 'chunk_size'").get())?.value || 4096);
-  const inode = db.prepare('INSERT INTO fs_inode (mode, nlink, uid, gid, size, atime, mtime, ctime) VALUES (?, 1, 0, 0, ?, ?, ?, ?) RETURNING ino');
-  const dentry = db.prepare('INSERT INTO fs_dentry (name, parent_ino, ino) VALUES (?, ?, ?)');
+  const find = db.prepare('SELECT ino FROM fs_dentry WHERE parent_ino = ? AND name = ?');
+  const taken = db.prepare('SELECT ino FROM fs_inode WHERE ino = ?');
+  const inode = db.prepare('INSERT INTO fs_inode (ino, mode, nlink, uid, gid, size, atime, mtime, ctime) VALUES (?, ?, 1, 0, 0, ?, ?, ?, ?)');
+  const dentry = db.prepare('INSERT INTO fs_dentry (id, name, parent_ino, ino) VALUES (?, ?, ?, ?)');
   const data = db.prepare('INSERT INTO fs_data (ino, chunk_index, data) VALUES (?, ?, ?)');
-  for (const [name, bytes] of files) {
-    const { ino } = await inode.get(FILE_MODE, bytes.length, now, now, now);
-    await dentry.run(name, dir, ino);
-    for (let k = 0, at = 0; at < bytes.length; k++, at += size) await data.run(ino, k, toBuffer(bytes.subarray(at, Math.min(at + size, bytes.length))));
-  }
+  const dirs = new Map([['', ROOT]]);
+  // parent/name, a folder (no bytes) or a file: its inode. One that is there already is kept as it is
+  const put = async (parent, path, bytes) => {
+    const name = path.slice(path.lastIndexOf('/') + 1), had = await find.get(parent, name);
+    if (had) return Number(had.ino);
+    let ino = await rowId(path); for (let k = 1; await taken.get(ino); k++) ino = await rowId(`${path}#${k}`);
+    await inode.run(ino, bytes ? FILE_MODE : DIR_MODE, bytes ? bytes.length : 0, now, now, now);
+    await dentry.run(ino, name, parent, ino);
+    if (bytes) for (let k = 0, at = 0; at < bytes.length; k++, at += size) await data.run(ino, k, toBuffer(bytes.subarray(at, Math.min(at + size, bytes.length))));
+    return ino;
+  };
+  const dir = async (path) => {
+    if (!dirs.has(path)) dirs.set(path, await put(await dir(path.slice(0, path.lastIndexOf('/'))), path, null));
+    return dirs.get(path);
+  };
+  const log = db.prepare('INSERT INTO tool_calls (id, name, parameters, result, error, status, started_at, completed_at, duration_ms) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)');
+  return {
+    dir,
+    file: async (path, bytes) => put(await dir(path.slice(0, path.lastIndexOf('/'))), path, bytes),
+    json: async (path, v) => put(await dir(path.slice(0, path.lastIndexOf('/'))), path, enc.encode(JSON.stringify(v, null, 1))),
+    // a row of the log (agentfs timeline), as the SDK's tools.record writes it
+    record: (name, t0, t1, params, result) => log.run(randomId(), name, JSON.stringify(params), JSON.stringify(result), 'success', t0, t1, (t1 - t0) * 1000),
+  };
 }
 async function readChunkFiles(afs, dir) {
   const rows = await afs.getDatabase().prepare('SELECT d.name AS name, f.data AS data FROM fs_dentry d JOIN fs_data f ON f.ino = d.ino WHERE d.parent_ino = ? ORDER BY d.name, f.chunk_index').all(dir);
@@ -73,17 +106,23 @@ async function readChunkFiles(afs, dir) {
   return parts;
 }
 const join = (list) => { const n = list.reduce((a, b) => a + b.length, 0), out = new Uint8Array(n); let at = 0; for (const b of list) { out.set(b, at); at += b.length; } return out; };
+const tick = () => Math.floor(Date.now() / 1000);
+
+// The snapshots form a tree by their parents. A branch is a leaf of it: a snapshot no other goes on from. Two devices
+// that go on from the same snapshot make two branches, and both are kept: each snapshot is its own file, its chunks
+// are named by their hash, so the two pushes write different rows (or the same row twice, alike). The kv keeps where
+// each device last was, machine:head:<device> (a snapshot it took or went on from), and machine:head the last
+// snapshot taken anywhere (as S0's files have it; with two devices, whichever pushed last)
+const headKey = (device) => `machine:head:${device}`;
 
 // a snapshot kept: { pc, pages, chunks, screen, host, image, side, note, parent } -> its id. Its parent is the snapshot
-// the run went on from (or the run's last snapshot), null for a run that booted: the snapshots make a tree. Without
-// `parent`, the file's head. Only chunks no snapshot holds yet are written; the rest is the manifest. One transaction,
-// so that a snapshot is there whole or not at all
-export async function saveSnapshot(afs, s, { log = () => {} } = {}) {
+// the run went on from (null: it booted); when the caller does not say, this device's head. Only chunks no snapshot
+// holds yet are written; the rest is the manifest. One transaction, so that a snapshot is there whole or not at all
+export async function saveSnapshot(afs, s, { log = () => {}, device = 'local' } = {}) {
   const t0 = Date.now(), db = afs.getDatabase();
   const image = await readJSON(afs, '/machine/image.json');
   if (image && s.image && image.digest !== s.image.digest) throw new Error(`this state is of image ${image.digest}, not ${s.image.digest}`);
-  const parent = 'parent' in s ? s.parent || null : (await afs.kv.get('machine:head')) || null;
-  const dir = await chunkDir(afs);
+  const parent = s.parent !== undefined ? s.parent : (await afs.kv.get(headKey(device))) || (await afs.kv.get('machine:head')) || null;
   let known = new Set(); try { known = new Set(await afs.fs.readdir('/machine/chunks')); } catch {}
   const list = [], files = new Map();
   const hashed = await Promise.all(s.chunks.map(async (c) => [c.index, await sha256(c.data), c.data]));
@@ -92,23 +131,26 @@ export async function saveSnapshot(afs, s, { log = () => {} } = {}) {
   const fresh = zipped.length, freshBytes = zipped.reduce((n, [, z]) => n + z.length, 0);
   await db.exec('BEGIN');
   try {
-    if (!image && s.image) await writeJSON(afs, '/machine/image.json', s.image);
-    await writeChunkFiles(afs, dir, zipped);
+    const w = await writer(afs);
+    if (!image && s.image) await w.json('/machine/image.json', s.image);
+    await w.dir('/machine/snapshots');
+    for (const [h, z] of zipped) await w.file(`/machine/chunks/${h}`, z);
+    await w.dir('/machine/chunks');
     const id = `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${hex(crypto.getRandomValues(new Uint8Array(3)))}`;
-    await writeJSON(afs, `/machine/snapshots/${id}.json`, { id, parent, created: new Date().toISOString(), host: s.host, note: s.note || '',
+    await w.json(`/machine/snapshots/${id}.json`, { id, parent, created: new Date().toISOString(), host: s.host, device, note: s.note || '',
       pc: '0x' + BigInt.asUintN(64, BigInt(s.pc)).toString(16), pages: s.pages, side: s.side || [], screen: s.screen || '', chunks: list });
-    await afs.kv.set('machine:head', id);
+    await afs.kv.set('machine:head', id); await afs.kv.set(headKey(device), id);
+    await w.record('snapshot', Math.floor(t0 / 1000), tick(), { host: s.host, device, parent }, { id, chunks: list.length, new: fresh, bytes: freshBytes });
     await db.exec('COMMIT');
-    await afs.tools.record('snapshot', Math.floor(t0 / 1000), Math.floor(Date.now() / 1000), { host: s.host, parent }, { id, chunks: list.length, new: fresh, bytes: freshBytes });
     log(`snapshot ${id}: ${list.length} chunks of 64 KiB (${fresh} new, ${(freshBytes / 1048576).toFixed(1)} MiB gzipped) in ${Date.now() - t0} ms`);
     return id;
   } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
 }
 
-// the snapshot to go on from (the head, or one by id): its manifest and its chunks
+// the snapshot to go on from (by id, or else the newest branch): its manifest and its chunks
 export async function loadSnapshot(afs, id = null, { log = () => {} } = {}) {
   const t0 = Date.now();
-  id = id || await afs.kv.get('machine:head'); if (!id) return null;
+  id = id || (await listBranches(afs))[0]?.id || await afs.kv.get('machine:head'); if (!id) return null;
   const m = await readJSON(afs, `/machine/snapshots/${id}.json`); if (!m) throw new Error(`no snapshot ${id} in this state`);
   const stored = await readChunkFiles(afs, (await afs.fs.stat('/machine/chunks')).ino), cache = new Map();
   const chunks = await Promise.all(m.chunks.map(async ([index, h]) => {
@@ -119,13 +161,53 @@ export async function loadSnapshot(afs, id = null, { log = () => {} } = {}) {
   log(`snapshot ${id} (from ${m.host}, ${m.created}): ${chunks.length} chunks read in ${Date.now() - t0} ms`);
   return { manifest: m, chunks };
 }
-export async function noteRestore(afs, id, host) { const t = Math.floor(Date.now() / 1000); await afs.tools.record('restore', t, t, { host }, { id }); }
+// a run went on from snapshot id: in the log, and as this device's head
+export async function noteRestore(afs, id, host, { device = 'local' } = {}) {
+  const t = tick(); await afs.kv.set(headKey(device), id); await (await writer(afs)).record('restore', t, t, { host, device }, { id });
+}
 
 export async function listSnapshots(afs) {
   let names = []; try { names = await afs.fs.readdir('/machine/snapshots'); } catch { return []; }
   const all = await Promise.all(names.filter((n) => n.endsWith('.json')).map((n) => readJSON(afs, `/machine/snapshots/${n}`)));
   return all.filter(Boolean).map(({ chunks, screen, ...m }) => ({ ...m, chunks: chunks.length })).sort((a, b) => a.created.localeCompare(b.created));
 }
+// the branches, the newest first: each a snapshot no other goes on from, with the devices whose head it is, and where
+// it parts from the newest branch (fork: the newest snapshot both go on from; null for the newest itself)
+export async function listBranches(afs) {
+  const all = await listSnapshots(afs), byId = new Map(all.map((s) => [s.id, s])), parents = new Set(all.map((s) => s.parent));
+  const heads = await afs.kv.list('machine:head:').catch(() => []);
+  const line = (s) => { const ids = []; for (let x = s; x; x = byId.get(x.parent)) ids.push(x.id); return ids; };
+  const leaves = all.filter((s) => !parents.has(s.id)).reverse();
+  const main = new Set(leaves.length ? line(leaves[0]) : []);
+  return leaves.map((s) => ({ ...s, devices: heads.filter((h) => h.value === s.id).map((h) => h.key.slice('machine:head:'.length)),
+    fork: s === leaves[0] ? null : line(s).find((id) => main.has(id)) || null }));
+}
+
+// every snapshot of one state file (another device's, an S0 file) kept in this one too: the snapshots it lacks, their
+// chunks as they are stored (gzipped), its image when this one has none; and its heads where this one has none
+export async function importState(to, from, { log = () => {} } = {}) {
+  const image = await readJSON(from, '/machine/image.json'), mine = await readJSON(to, '/machine/image.json');
+  if (image && mine && image.digest !== mine.digest) throw new Error(`that state is of image ${image.digest}, not ${mine.digest}`);
+  const have = new Set((await listSnapshots(to)).map((s) => s.id)), theirs = (await listSnapshots(from)).filter((s) => !have.has(s.id));
+  let known = new Set(); try { known = new Set(await to.fs.readdir('/machine/chunks')); } catch {}
+  const stored = theirs.length ? await readChunkFiles(from, (await from.fs.stat('/machine/chunks')).ino) : new Map();
+  const db = to.getDatabase(); let chunks = 0;
+  await db.exec('BEGIN');
+  try {
+    const w = await writer(to);
+    if (image && !mine) await w.json('/machine/image.json', image);
+    for (const s of theirs) {
+      const m = await readJSON(from, `/machine/snapshots/${s.id}.json`);
+      for (const [, h] of m.chunks) if (!known.has(h)) { await w.file(`/machine/chunks/${h}`, join(stored.get(h))); known.add(h); chunks++; }
+      await w.json(`/machine/snapshots/${s.id}.json`, m);
+    }
+    for (const { key, value } of await from.kv.list('machine:head')) if ((await to.kv.get(key)) === undefined) await to.kv.set(key, value);
+    await db.exec('COMMIT');
+  } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
+  log(`imported ${theirs.length} snapshot${theirs.length === 1 ? '' : 's'} (${chunks} chunks)`);
+  return theirs.length;
+}
+
 // the snapshots as a tree, by their parents, as rows [snapshot, depth]: oldest first; each boot's first snapshot at
 // depth 0, the newest child of a snapshot below it at its depth, older branches indented one more
 export function snapshotTree(list) {

@@ -413,6 +413,23 @@ node tools/serve.mjs 8000 web out/images/linux --states out/states   # the page:
 unbroken run prints it, and a Linux shell's file in its tmpfs, its variable, its working folder and a counter in the
 background all go on in a second process.
 
+## Sync between devices (S2)
+
+The state file can be a replica of one database on a Turso sync server, on each device that runs the machine: Node
+with `SW_STATE_URL`, the page with `&turso=<url>`. A snapshot is pushed when it is taken, and a run pulls first. The
+protocol, its conflicts and the measurements: [research/state-sync.md](research/state-sync.md).
+
+- **The server**: `tursodb --sync-server <addr> <db>` (Turso's CLI, `tools/setup-turso.sh`), or Turso's cloud with
+  `SW_STATE_TOKEN`.
+- **Branches**: each snapshot's parent is the one its run went on from, so the snapshots are a tree, and two devices
+  that go on from one snapshot make two branches, both kept. A run goes on from the newest, and lists the others
+  (`SW_SNAPSHOT_AT=<id>` picks one); the page's panel marks them (⑂) with the devices whose head each is.
+- **Every row is numbered by what it is** (a file's inode by its path's hash), because sync pushes rows as upserts
+  and the last push wins: AgentFS's own numbering made one device's snapshot overwrite the other's.
+
+`tests/run.sh sync` checks it: two replicas in Node, the test kernel snapshotted on one device and gone on from on
+another, and the page's replica in headless Chrome.
+
 ## Continue anywhere: one file, opened where you are
 
 What S0 makes possible, as a user meets it: a machine left in one place is opened in another and goes on.
