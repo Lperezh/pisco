@@ -331,7 +331,9 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   tabc's page with a display (unkernel's framebuffer and evdev): Xorg, JWM or twm, xterm, xeyes and xclock, arm64
   on kwemu and amd64 with PISCO. A program not lifted yet starts at once on qemu-user in the guest while the host
   lifts it (and its libraries) for the next run; a library is lifted once for every program (an address from its
-  path, a canonical image).
+  path, a canonical image). A signal's frame goes below x86-64's red zone (the lifted Xorg loads every font), a
+  function the lifter missed is lifted again with the task asleep, and the lifter takes an address taken in code as
+  an entry even inside the function it decodes (JWM on x86-64). Process starts are no slower lifted than on kwemu.
 - **Next**: the network in the page.
 
 ## Known limits
