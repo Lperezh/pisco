@@ -198,6 +198,24 @@ impl Image {
                 if v > s { self.patched.insert(v); } else { opcodes += 1; }
             }
         }
+        // and a routine the program ends early by writing a return over one of its instructions (Daggerfall's unrolled
+        // copy loops: `mov byte [ebx+routine], 0C3h`, a call, the byte put back): each instruction of the routine, up to
+        // its own return, is checked for that return where it runs (main.rs; marked in `patched` with the top bit)
+        let mut poked = 0;
+        for (&ip, _) in &seen {
+            let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
+            let i = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE).decode();
+            if !(i.mnemonic() == iced_x86::Mnemonic::Mov && i.op_count() == 2 && i.op0_kind() == iced_x86::OpKind::Memory && i.memory_size().size() == 1
+                && i.op1_kind() == iced_x86::OpKind::Immediate8 && i.immediate8() == 0xC3) { continue; }
+            let mut at = i.memory_displacement32() as u64;
+            while let Some(&e) = seen.get(&at) {
+                let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| at >= *a && at < *a + d.len() as u64) else { break };
+                if d[(at - a) as usize] == 0xC3 { break; }
+                self.patched.insert(at | 1 << 63); poked += 1;
+                at = e;
+            }
+        }
+        if poked > 0 { eprintln!("self-modifying code: {poked} instructions a return can be written over"); }
         if let Ok(f) = std::env::var("PISCO_DOS_SPANS") {
             let _ = std::fs::write(format!("{f}.patched"), self.patched.iter().map(|a| format!("{a:x}\n")).collect::<String>());
         }
