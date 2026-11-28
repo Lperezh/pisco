@@ -59,6 +59,21 @@ static void real_int(Cpu *c, u8 n, RealRegs *r) {
   r->flags |= 1;
 }
 
+// ---- processor exceptions (0202h/0203h) ----
+static FarPtr exc[32];
+// A divide error (the lifter calls this where `div`/`idiv` would fault): the program's handler gets DPMI 0.9's
+// 32-bit frame (return EIP:CS, error code, EIP, CS, EFLAGS, ESP, SS) and returns with retf; the run goes on after the
+// instruction if that is where the handler sends it (Daggerfall's skips it with EAX and EDX 0)
+void dos_divide_error(Cpu *c, u32 ip, u32 next) {
+  if (!exc[0].off) rt_trap(ip);
+  u32 sp = (u32)R[RSP];
+  PUSH32(c->sel[2]); PUSH32(sp); PUSH32(c->eflags | 0x202); PUSH32(SEL_CODE); PUSH32(ip); PUSH32(0); PUSH32(SEL_CODE); PUSH32(0);
+  rt_call(c, exc[0].off);   // (its retf pops the return address)
+  u32 eip = M32(R[RSP] + 4), esp = M32(R[RSP] + 0x10);
+  if (eip != next) rt_fatal("dos: the divide error handler resumes at 0x%x, not after the instruction at 0x%x", eip, ip);
+  R[RSP] = esp;
+}
+
 void dos_int31(Cpu *c, Flags *f) {
   u16 ax = AX; f->cf = 0;
   if (rt_trace > 1) rt_log("int31 ax=%04x ebx=%x ecx=%x edx=%x", ax, (u32)R[RBX], (u32)R[RCX], (u32)R[RDX]);
@@ -92,8 +107,8 @@ void dos_int31(Cpu *c, Flags *f) {
   case 0x0102: for (int i = 0; i < nblocks; i++) if (blocks[i].sel == (u16)R[RDX]) { blocks[i].paras = (u16)R[RBX]; dos_desc[blocks[i].sel >> 3].limit = (u32)(u16)R[RBX] * 16 - 1; return; } fail(c, f, 9); return;
   case 0x0200: { u32 v = dos_real_vec[(u8)R[RBX]]; set16(c, RCX, v >> 16); set16(c, RDX, v); return; }
   case 0x0201: dos_real_vec[(u8)R[RBX]] = (u32)(u16)R[RCX] << 16 | (u16)R[RDX]; return;
-  case 0x0202: set16(c, RCX, SEL_CODE); R[RDX] = STUB_BASE + 0x8000 + 16u * (u8)R[RBX]; return;   // exception handlers: kept nowhere
-  case 0x0203: return;
+  case 0x0202: { u8 n = (u8)R[RBX] & 31; set16(c, RCX, exc[n].off ? exc[n].sel : SEL_CODE); R[RDX] = exc[n].off ? exc[n].off : STUB_BASE + 0x8000 + 16u * n; return; }
+  case 0x0203: { u8 n = (u8)R[RBX] & 31; exc[n].sel = (u16)R[RCX]; exc[n].off = dos_is_stub((u32)R[RDX]) ? 0 : (u32)R[RDX]; DOS_LOG("dos: exception 0x%x -> %x:%x", n, (u16)R[RCX], (u32)R[RDX]); return; }
   case 0x0204: { u8 n = (u8)R[RBX]; set16(c, RCX, dos_pm_vec[n].sel); R[RDX] = dos_pm_vec[n].off; return; }
   case 0x0205: { u8 n = (u8)R[RBX]; dos_pm_vec[n].sel = (u16)R[RCX]; dos_pm_vec[n].off = (u32)R[RDX]; DOS_LOG("dos: protected-mode vector 0x%x -> %x:%x", n, (u16)R[RCX], (u32)R[RDX]); return; }
   case 0x0300: case 0x0301: case 0x0302: {

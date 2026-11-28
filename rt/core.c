@@ -67,6 +67,17 @@ void rt_pc(Cpu *c, u32 pc) {
   if (R[5] >= 0x1000) { n = 0; for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[5] + 4 * i)); rt_log("  [ebp]:%s", line); }
   n = 0; for (int i = 32; i >= 1; i--) n += snprintf(line + n, sizeof line - n, " %x", pc_ring[(pc_at - 1 - i) & 255]);
   rt_log("  blocks before:%s", line);
+  // SW_BREAK_DUMP=<hex address or register name>[+<hex offset>],<bytes>: memory there too
+  const char *d = getenv("SW_BREAK_DUMP");
+  if (d) {
+    static const char *names[8] = {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"};
+    u32 a = 0; const char *q = d; int r = -1;
+    for (int i = 0; i < 8; i++) if (!strncmp(d, names[i], 3)) r = i;
+    if (r >= 0) { a = (u32)R[r]; q = d + 3; if (*q == '+') a += (u32)strtoul(q + 1, (char **)&q, 16); else if (*q == '-') a -= (u32)strtoul(q + 1, (char **)&q, 16); }
+    else a = (u32)strtoul(d, (char **)&q, 16);
+    u32 len = *q == ',' ? (u32)strtoul(q + 1, 0, 10) : 64;
+    for (u32 o = 0; o < len; o += 16) { n = snprintf(line, sizeof line, "  %08x:", a + o); for (u32 k = 0; k < 16 && o + k < len; k++) n += snprintf(line + n, sizeof line - n, " %02x", M8(a + o + k)); rt_log("%s", line); }
+  }
 }
 
 // ---- the virtual CPU: what CPUID reports decides which code paths an app takes ----

@@ -179,12 +179,12 @@ impl Image {
     }
 }
 
-/// Straight-line code from `ip` that reaches a return or a jump within 64 instructions, none of them invalid or one
+/// Straight-line code from `ip` that reaches a return or a jump within 256 instructions, none of them invalid or one
 /// only data decodes to.
 fn decodes_to_return(bytes: &[u8], ip: u64) -> bool {
     use iced_x86::{Decoder, DecoderOptions, FlowControl};
     let mut dec = Decoder::with_ip(32, bytes, ip, DecoderOptions::NONE);
-    for _ in 0..64 {
+    for _ in 0..256 {
         if !dec.can_decode() { return false; }
         let i = dec.decode();
         if i.is_invalid() || odd(&i) { return false; }

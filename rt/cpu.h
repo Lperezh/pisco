@@ -207,7 +207,7 @@ void rt_wseg(struct Cpu *c, unsigned seg, u16 sel); u16 rt_rseg(struct Cpu *c, u
 // interrupts (the timer's, the keyboard's) are taken on jumps back, every so many (rt/dos/irq.c)
 extern int dos_budget;
 void dos_poll(struct Cpu *c);
-void dos_ret_int(Cpu *c, u32 stub); void dos_iret(Cpu *c); int dos_is_stub(u32 a); void dos_stub(Cpu *c, u32 a);
+void dos_ret_int(Cpu *c, u32 stub); void dos_iret(Cpu *c); void dos_divide_error(Cpu *c, u32 ip, u32 next); int dos_is_stub(u32 a); void dos_stub(Cpu *c, u32 a);
 // a `ret` to an `int n; ret` stub (Watcom's int386x pushes the address of one and returns to it): the interrupt, then the
 // stub's own return (to where the lifted caller goes on)
 static inline void dos_ret(Cpu *c, u32 t) { if (__builtin_expect(t < 0xFFFFFFF0u && M8(t) == 0xCD && M8(t + 2) == 0xC3, 0)) dos_ret_int(c, t); }

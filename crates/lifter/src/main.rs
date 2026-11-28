@@ -2166,6 +2166,15 @@ impl Emit<'_> {
                 if self.trace_pc { writeln!(s, "rt_pc(c,0x{ip:x}u);").unwrap(); }
             }
             let mut body = self.insn(i, f, entries, entry);
+            // a DOS program's divide error goes to its exception handler (Daggerfall's skips the instruction with EAX
+            // and EDX 0: its faction simulation divides by zero)
+            if self.img.dos && matches!(i.mnemonic(), Mnemonic::Div | Mnemonic::Idiv) {
+                let trap = format!("if(!d)rt_trap(0x{:x});", i.ip());
+                if let Some(k) = body.find(&trap) {
+                    body.replace_range(k..k + trap.len(), &format!("if(!d){{dos_divide_error(c,0x{:x}u,0x{:x}u);}}else{{", i.ip(), i.next_ip()));
+                    body.insert(body.len() - 1, '}');
+                }
+            }
             // a DOS app: its interrupts (the timer, the keyboard) are taken on each jump back (rt/dos/irq.c), where a
             // loop waiting for a tick the handler counts goes round
             if self.img.dos && matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= ip {
