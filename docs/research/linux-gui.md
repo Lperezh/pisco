@@ -278,6 +278,8 @@ run "" /opt/gui/start.sh                                 # arm64, kwemu: JWM, xt
 run amd64 env WM=twm /opt/gui/start.sh                   # x86-64, PISCO (the first runs on qemu-user, see above)
 run "" env WM=twm GUI_BENCH=1 /opt/gui/start.sh          # bench.sh once the desktop is up ("BENCH" lines)
 node $G/shot.mjs 9333 shot.png                           # a screenshot of the tab, from another terminal
+run amd64 env PKG=xsetroot PROG=xsetroot /opt/gui/starts.sh   # process starts, 100 a batch ("STARTS" lines)
+node $G/prof.mjs 9333 10 prof.json                       # meanwhile: 10 s of the kernel's worker, profiled
 ```
 
 A package cache mounted at `/opt/apkcache` (`-v <dir>:/opt/apkcache`) makes the second install local. The lifted

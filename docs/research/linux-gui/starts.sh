@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # starts.sh: process starts, for a profile: $PROG (default /bin/true; PKG: installed first) 100 times, timed, over and over
 if [ -n "$PKG" ]; then
-  [ "$(uname -m)" = x86_64 ] && ln -sf /opt/apkcache-x86 /etc/apk/cache || ln -sf /opt/apkcache /etc/apk/cache
+  [ -d /opt/apkcache ] && ln -sf /opt/apkcache /etc/apk/cache
   apk add -q $PKG 2>&1 | tail -2
 fi
 ms() { read up _ < /proc/uptime; echo $(( ${up%.*}${up#*.}0 )); }
