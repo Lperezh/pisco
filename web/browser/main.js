@@ -26,8 +26,10 @@ let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
 let ctl, boot, memory, device, dir, drive = null, folder = null;
 // a machine's state (web/browser/state.js): its snapshot word, its console ring, what its console printed last
-let stateUI = null, snapWord = 0, consoleAt = 0, screen = '', snapshotOn = q.get('snapshot_on');
-const requestSnapshot = () => { if (!snapWord || !memory) return false; Atomics.store(new Int32Array(memory.buffer, snapWord, 1), 0, 1); if (consoleAt) Atomics.notify(new Int32Array(memory.buffer, consoleAt, 1), 0); return true; };
+let stateUI = null, snapWord = 0, consoleAt = 0, screen = '', snapshotOn = q.get('snapshot_on'), snapBy = null;
+let machineWorker = null, goingTo = 0, restoreAt = async () => { throw new Error('no machine with a state in this page'); };
+const snapFull = new Int32Array(new SharedArrayBuffer(4));   // 1: the next snapshot looks at all the memory (web/state.mjs)
+const requestSnapshot = (by = 'you') => { if (!snapWord || !memory || (by === 'auto' && snapBy)) return false; if (snapBy !== 'you') snapBy = by; Atomics.store(new Int32Array(memory.buffer, snapWord, 1), 0, 1); if (consoleAt) Atomics.notify(new Int32Array(memory.buffer, consoleAt, 1), 0); return true; };
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
 // sequences for the cursor, erasing and the SGR colours: 16, 256 and 24-bit, bold, dim, italic, underline, reverse).
 // What it does not know (other escapes, OSC) is left out. A Linux app is told how wide it is (SW_TTY, below). ----
@@ -201,10 +203,15 @@ function startInput(addr) {
   if (scripted) playKeys(scripted);
 }
 // ---- a machine's console (rt/microvm-x64/devices.c): the keys typed, as a terminal sends them, into its ring ----
+// (opened again when a snapshot goes on, in another memory: the keys go to the ring opened last)
+let consolePut = null;
 function startConsole(addr) {
   consoleAt = addr;
   const u32 = new Uint32Array(memory.buffer, addr, 4), i32 = new Int32Array(memory.buffer, addr, 4), data = new Uint8Array(memory.buffer, addr + 16, u32[2]);
-  const put = (s) => { for (const b of new TextEncoder().encode(s)) { if (u32[0] - Atomics.load(u32, 1) >= u32[2]) break; data[u32[0] % u32[2]] = b; Atomics.store(u32, 0, u32[0] + 1); } Atomics.notify(i32, 0); };
+  const first = !consolePut;
+  consolePut = (s) => { for (const b of new TextEncoder().encode(s)) { if (u32[0] - Atomics.load(u32, 1) >= u32[2]) break; data[u32[0] % u32[2]] = b; Atomics.store(u32, 0, u32[0] + 1); } Atomics.notify(i32, 0); };
+  if (!first) return;
+  const put = (s) => consolePut(s);
   const seq = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D',
     Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~', PageUp: '\x1b[5~', PageDown: '\x1b[6~' };
   addEventListener('keydown', (e) => {
@@ -345,7 +352,7 @@ else {
   let restore = null;
   if (image && WebAssembly.Module.exports(module).some((e) => e.name === 'rt_snapshot_word') && q.get('state') !== '0') {
     try {
-      stateUI = await openPageState({ q, image, log: (s) => console.log(s), request: requestSnapshot });
+      stateUI = await openPageState({ q, image, log: (s) => console.log(s), request: requestSnapshot, full: () => Atomics.store(snapFull, 0, 1), goTo: (id) => restoreAt(id) });
       restore = await stateUI.restore();
       if (restore) { screen = restore.screen || ''; print(screen); status.textContent = `going on from snapshot ${restore.id} (taken by ${restore.from})`; }
     } catch (e) { log(`state: ${e.message} (no snapshots in this run)`); stateUI = null; }
@@ -356,10 +363,13 @@ else {
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, fetch(image.url + blobPath(digest)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
   const startProcess = (data) => {
     const w = new Worker('worker.js', { type: 'module' }); workers.push(w);
+    if (data.pid === 1 && data.mode === 'start') machineWorker = w;
     w.onmessage = async (e) => {
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
+      if (data.pid === 1 && data.mode === 'start' && w !== machineWorker) return;   // (a machine gone back from)
+      if (m.restored !== undefined) { const ms = performance.now() - goingTo; console.log(`state: snapshot ${m.restored} goes on, ${ms.toFixed(0)} ms after it was asked for`); window.piscoRestored?.(m.restored, ms); }
       if (m.snapshotWord !== undefined) snapWord = m.snapshotWord;
-      if (m.snapshot && stateUI) stateUI.save({ ...m.snapshot, screen }).catch((err) => log(`state: ${err.message}`));
+      if (m.snapshot && stateUI) { const auto = snapBy === 'auto'; snapBy = null; stateUI.save({ ...m.snapshot, screen, auto }).catch((err) => log(`state: ${err.message}`)); }
       if (m.fork) startProcess({ ...boot, module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
       if (m.exec) {
         const mod = await moduleOf(m.exec.program.blob);
@@ -370,5 +380,21 @@ else {
     };
     w.postMessage(data);
   };
-  startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 }, restore, snapshots: !!stateUI });
+  startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 }, restore, snapshots: !!stateUI, snapFull });
+  // going on from another snapshot in this page, without a reload: the machine's worker ended, a new one on a new
+  // memory, the same compiled module, the snapshot's chunks (the recent ones from memory: web/state.mjs ChunkCache).
+  // window.pisco.restoreAt(id), or a message { restoreAt: id } to this window, or a click in the panel
+  restoreAt = async (id) => {
+    goingTo = performance.now();
+    const r = await stateUI.load(id);
+    machineWorker.terminate(); machineWorker = null;
+    memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true }); boot.memory = memory;
+    snapWord = 0; consoleAt = 0; snapBy = null;
+    screen = r.screen || ''; print('\x1b[2J\x1b[H'); print(screen);
+    status.textContent = `going on from snapshot ${r.id} (taken by ${r.from})`;
+    startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 }, restore: r, snapshots: true, snapFull });
+    return r.id;
+  };
 }
+window.pisco = { ...(window.pisco || {}), restoreAt: (id) => restoreAt(id), snapshots: () => stateUI?.list() || [], snapshot: () => requestSnapshot('you') };
+addEventListener('message', (e) => { if (e.origin === location.origin && e.data?.restoreAt) restoreAt(e.data.restoreAt).catch((err) => log(`state: ${err.message}`)); });

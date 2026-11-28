@@ -20,7 +20,10 @@ import { isImageDir, openImageDir, driveName, blobPath } from './image.mjs';
 import { createKernel, processImports } from './kernel.mjs';
 import { loadSide } from './side.mjs';
 import { programImage } from './lift.mjs';
-import { captureMemory, restoreMemory, saveSnapshot, loadSnapshot, noteRestore, useBuffer } from './state.mjs';
+import { snapshotter, restoreMemory, saveSnapshot, pruneSnapshots, loadSnapshot, noteRestore, useBuffer, useCodec, CHUNK } from './state.mjs';
+import { createHash } from 'node:crypto';
+import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 // the AgentFS SDK (npm agentfs-sdk, on Turso's engine): installed outside the repository by tools/setup-agentfs.sh.
 // With SW_STATE_URL (and SW_STATE_TOKEN), the file is a replica of a database in Turso's cloud: pulled first, pushed
 // after each snapshot (@tursodatabase/sync)
@@ -29,6 +32,8 @@ let stateSync = null;
 const openState = async (file) => {
   const sdk = await import(npm + 'agentfs-sdk/dist/index_node.js');
   useBuffer((u8) => Buffer.from(u8.buffer, u8.byteOffset, u8.length));
+  const gz = promisify(zlib.gzip), gunz = promisify(zlib.gunzip), u8 = (b) => new Uint8Array(b.buffer, b.byteOffset, b.length);
+  useCodec({ sha256: async (b) => createHash('sha256').update(b).digest('hex'), gzip: async (b) => u8(await gz(b)), gunzip: async (b) => u8(await gunz(b)) });
   if (!process.env.SW_STATE_URL) return sdk.AgentFS.open({ path: path.resolve(file) });
   const { connect } = await import(npm + '@tursodatabase/sync/dist/promise.js');
   stateSync = await connect({ path: path.resolve(file), url: process.env.SW_STATE_URL, authToken: process.env.SW_STATE_TOKEN, clientName: 'pisco-node' });
@@ -101,13 +106,20 @@ if (isMainThread) {
     if (got) {
       const m = got.manifest, img = { digest: image?.digest };
       if (image && m && (await import('./state.mjs').then((x) => x.readJSON(afs, '/machine/image.json')))?.digest !== img.digest) { say(`${stateFile} is the state of another image: SW_FRESH=1 boots this one`); process.exit(2); }
-      restore = { pc: m.pc, pages: m.pages, chunks: got.chunks, screen: m.screen, side: m.side, id: m.id };
+      restore = { pc: m.pc, pages: m.pages, chunk: m.chunk, chunks: got.chunks, screen: m.screen, side: m.side, id: m.id };
       await noteRestore(afs, m.id, `node ${process.version} on ${process.platform}`);
     }
   }
-  const takeSnapshot = (thenExit) => {
+  // SW_AUTOSAVE=<seconds>: a snapshot every so often while the machine runs, kept as an autosave (the newest
+  // SW_AUTOSAVE_KEEP of them stay, 3 by default); the machine waits only while its memory is copied
+  const autosave = afs ? +(process.env.SW_AUTOSAVE || 0) : 0, autoKeep = Math.max(1, +(process.env.SW_AUTOSAVE_KEEP || 3));
+  const bases = new Map(restore ? [[0, restore.id]] : []);   // (each snapshot of this run's seq -> its id: what the next adds to)
+  const snapFull = new Int32Array(new SharedArrayBuffer(4));   // 1: the next snapshot looks at all the memory
+  let wantedBy = null, pending = 0;   // (who asked for the snapshot the machine is to take: 'auto', or someone; how many are being kept)
+  const takeSnapshot = (thenExit, by = 'you') => {
     if (!machineWorker || !snapWord) return false;
     if (thenExit) Atomics.store(stopAfter, 0, 1);
+    if (wantedBy !== 'you') wantedBy = by;
     const w = new Int32Array(memory.buffer, snapWord, 1); Atomics.store(w, 0, 1);
     if (consoleRing) Atomics.notify(new Int32Array(memory.buffer, consoleRing, 1), 0);   // (a halted machine wakes, as for a key)
     net?.ring();
@@ -117,14 +129,18 @@ if (isMainThread) {
   // the file whole, its log written into it (one file to copy or push), before the run ends
   // (bounded: it can wait on a reader that never comes, and the file is whole without it: its log is beside it)
   const checkpoint = () => Promise.race([afs.getDatabase().prepare('PRAGMA wal_checkpoint(TRUNCATE)').all().catch((e) => say(`state: ${e.message}`)), new Promise((r) => setTimeout(r, 3000))]);
-  const onSnapshot = (s) => { saving = saving.then(() => keep(s)); };
+  const onSnapshot = (s) => { s.auto = wantedBy === 'auto'; wantedBy = null; pending++; saving = saving.then(() => keep(s)).finally(() => pending--); };
+  const quiet = (s) => { if (!process.stderr.isTTY || env.SW_TRACE) say(s); };   // (an autosave says nothing into a terminal)
   const keep = async (s) => {
+    const log = s.auto ? quiet : say;
     try {
-      await saveSnapshot(afs, { ...s, host: `node ${process.version} on ${process.platform}`, image: image ? { digest: image.digest, name: image.config.name } : null }, { log: say });
-      if (stateSync) { await stateSync.push(); say(`pushed to ${process.env.SW_STATE_URL}`); }
-    } catch (e) { say(`snapshot: ${e.message}`); }
+      await saveSnapshot(afs, { ...s, host: `node ${process.version} on ${process.platform}`, image: image ? { digest: image.digest, name: image.config.name } : null }, { log, bases });
+      if (s.auto) await pruneSnapshots(afs, { keep: autoKeep, log });
+      if (stateSync) { await stateSync.push(); log(`pushed to ${process.env.SW_STATE_URL}`); }
+    } catch (e) { say(`snapshot: ${e.message}`); if (e.base) Atomics.store(snapFull, 0, 1); }
     if (Atomics.load(stopAfter, 0)) { if (process.stdin.isTTY) process.stdin.setRawMode(false); say(`the machine's state is in ${stateFile}: SW_STATE=${stateFile} goes on from it`); await checkpoint(); process.exit(0); }
   };
+  if (autosave > 0) setInterval(() => { if (!wantedBy && !pending && !Atomics.load(stopAfter, 0)) takeSnapshot(false, 'auto'); }, autosave * 1000).unref();
   const startConsole = (addr) => {
     consoleRing = addr;
     const u32 = new Uint32Array(memory.buffer, addr, 4), i32 = new Int32Array(memory.buffer, addr, 4), data = new Uint8Array(memory.buffer, addr + 16, u32[2]);
@@ -161,7 +177,7 @@ if (isMainThread) {
       }
     });
   };
-  startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start', restore, stopAfter, snapshotOn: afs ? process.env.SW_SNAPSHOT_ON || null : null });
+  startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start', restore, stopAfter, snapFull, snapshotOn: afs ? process.env.SW_SNAPSHOT_ON || null : null });
 } else {
   const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', restore = null } = workerData;
   let snapshotOn = workerData.snapshotOn || null;
@@ -338,11 +354,14 @@ if (isMainThread) {
   const missing = { fn: null }; let lifted = 0, sideNames = [];
   if (machine) host.program_image = (addr, len, fns, n) => { const r = missing.fn ? missing.fn(addr, len, fns, n) : 0; lifted += r ? 1 : 0; return r; };
   // a snapshot (rt/microvm-x64/snapshot.c): the memory copied here, kept by the main thread (web/state.mjs)
+  // (SW_SNAPSHOT_CHUNK=<KiB>: its chunks' size, a power of two from 4 to 64)
+  const snap = machine ? snapshotter(memory, () => instance.exports, { chunk: env.SW_SNAPSHOT_CHUNK ? env.SW_SNAPSHOT_CHUNK * 1024 : CHUNK }) : null;
   if (machine) host.snapshot = (pc) => {
     if (lifted) { fs.writeSync(2, 'pisco: no snapshot: a program was lifted in this run (its module is not in the image)\n'); return 0; }
-    const t = performance.now(), cap = captureMemory(memory);
-    fs.writeSync(2, `\r\npisco: snapshot at 0x${BigInt.asUintN(64, pc).toString(16)}: ${cap.chunks.length} of ${cap.pages} wasm pages' chunks copied in ${(performance.now() - t).toFixed(0)} ms\r\n`);
-    parentPort.postMessage({ snapshot: { pc: pc.toString(), pages: cap.pages, chunks: cap.chunks, screen, side: sideNames } }, cap.chunks.map((c) => c.data.buffer));
+    if (workerData.snapFull && Atomics.exchange(workerData.snapFull, 0, 0)) snap.full();
+    const s = snap.take(), stop = workerData.stopAfter && Atomics.load(workerData.stopAfter, 0);
+    if (stop || !process.stderr.isTTY || env.SW_TRACE) fs.writeSync(2, `\r\npisco: snapshot at 0x${BigInt.asUintN(64, pc).toString(16)}: ${s.looked} of ${s.pages * 65536 / s.chunk} chunks looked at, ${s.chunks.length} copied${s.ram === null ? '' : ` (${s.ram} of RAM)`}, the machine waited ${s.ms.toFixed(1)} ms\r\n`);
+    parentPort.postMessage({ snapshot: { pc: pc.toString(), screen, side: sideNames, ...s } }, [...s.chunks.map((c) => c.data.buffer), ...(s.scanned ? [s.scanned.buffer] : [])]);
     if (workerData.stopAfter && Atomics.load(workerData.stopAfter, 0)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);   // (the main thread ends the run once it is kept)
     return 1;
   };
@@ -362,7 +381,7 @@ if (isMainThread) {
       if (restore) {
         // a snapshot goes on: its programs' modules loaded as they were (the same table slots and memory), then its memory
         if (restore.side.join() !== sideNames.join()) throw new Error(`the snapshot's programs (${restore.side}) are not this run's (${sideNames})`);
-        restoreMemory(memory, restore.pages, restore.chunks); restore.chunks = null;
+        restoreMemory(memory, restore.pages, restore.chunks, restore.chunk); restore.chunks = null; snap.restored(restore.chunk);
         if (restore.screen) fs.writeSync(1, Buffer.from(restore.screen.slice(-4096)));
         await WebAssembly.promising(instance.exports.rt_restore)(BigInt(restore.pc)); exit(0);
       }

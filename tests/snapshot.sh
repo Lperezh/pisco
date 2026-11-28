@@ -17,9 +17,9 @@ if [ -x "$h/hello" ] || fixtures/microvm-hello/build.sh $h > $d/hello-build.log 
   tools/build-app.sh $h/hello $h/wasm > $d/hello-lift.log 2>&1 || fail "the test kernel did not build ($d/hello-lift.log)"
   rm -f $d/hello.db*
   SW_STATE=$d/hello.db SW_SNAPSHOT_ON="timer: 3 ticks" timeout 120 node web/run-node.mjs $h/wasm/app.wasm $h/hello > $d/hello1.txt 2>&1
-  grep -q '^pisco: snapshot .* chunks of 64 KiB' $d/hello1.txt || fail "the test kernel took no snapshot ($d/hello1.txt)"
+  grep -q '^pisco: snapshot .* chunks of [0-9]* KiB' $d/hello1.txt || fail "the test kernel took no snapshot ($d/hello1.txt)"
   SW_STATE=$d/hello.db timeout 120 node web/run-node.mjs $h/wasm/app.wasm $h/hello > $d/hello2.txt 2> $d/hello2.err
-  grep -q '^pisco: snapshot .* chunks read' $d/hello2.err || fail "the second run did not go on from the snapshot ($d/hello2.err)"
+  grep -q '^pisco: snapshot .* KiB read in' $d/hello2.err || fail "the second run did not go on from the snapshot ($d/hello2.err)"
   # what the second run printed after the screen it was given: the rest of the test kernel's lines
   cmp -s <(tr -d '\r' < $d/hello2.txt | grep -v '^pisco: ') fixtures/microvm-hello/expected.txt || { echo "the test kernel, gone on from its snapshot, printed otherwise (< now, > expected):"; diff <(tr -d '\r' < $d/hello2.txt | grep -v '^pisco: ') fixtures/microvm-hello/expected.txt | head -6; exit 1; }
   echo "test kernel: snapshotted at $(sed -n 's/^pisco: snapshot at \(0x[0-9a-f]*\).*/\1/p' $d/hello1.txt), gone on in another process to its end, as fixtures/microvm-hello/expected.txt"
@@ -36,13 +36,13 @@ input1() ({ printf '%s\n' 'mount -t devtmpfs dev /dev; mount -t proc proc /proc;
     '(i=0; while true; do i=$((i+1)); echo $i > /tmp/count; sleep 1; done) &' \
     'sleep 3; echo "count at the snapshot: $(cat /tmp/count)"; echo READY""SNAP'; sleep 600; })
 SW_STATE=$d/linux.db SW_SNAPSHOT_ON=READYSNAP SW_CONSOLE=tty SW_CMDLINE="$cmd" timeout 600 node web/run-node.mjs $img < <(input1) > $d/linux1.txt 2>&1
-grep -q '^pisco: snapshot .* chunks of 64 KiB' $d/linux1.txt || fail "Linux took no snapshot ($d/linux1.txt)"
+grep -q '^pisco: snapshot .* chunks of [0-9]* KiB' $d/linux1.txt || fail "Linux took no snapshot ($d/linux1.txt)"
 at=$(tr -d '\r' < $d/linux1.txt | sed -n 's/^count at the snapshot: \([0-9]*\)$/\1/p' | tail -1)
 input2() ({ printf '%s\n' 'echo "note: $(cat note), X=$X, count: $(cat count)"; sleep 2; echo "after 2 s: $(cat count), in $(pwd)"' \
     'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600; })
 SW_STATE=$d/linux.db SW_CONSOLE=tty timeout 600 node web/run-node.mjs $img < <(input2) > $d/linux2.txt 2>&1
 out=$(tr -d '\r' < $d/linux2.txt)
-grep -q '^pisco: snapshot .* chunks read' <<< "$out" || fail "the second run did not go on from the snapshot ($d/linux2.txt)"
+grep -q '^pisco: snapshot .* KiB read in' <<< "$out" || fail "the second run did not go on from the snapshot ($d/linux2.txt)"
 line=$(grep '^note: ' <<< "$out" | tail -1); after=$(sed -n 's/^after 2 s: \([0-9]*\), in .*/\1/p' <<< "$out" | tail -1)
 now=$(sed -n 's/.*count: \([0-9]*\)$/\1/p' <<< "$line")
 [[ "$line" == "note: written before the snapshot, X=42, count: "* ]] || fail "the shell's file or variable did not survive ($d/linux2.txt): ${line:-nothing}"
@@ -50,3 +50,34 @@ now=$(sed -n 's/.*count: \([0-9]*\)$/\1/p' <<< "$line")
 grep -q '^after 2 s: .*, in /tmp$' <<< "$out" || fail "the shell's working folder did not survive ($d/linux2.txt)"
 size=$(du -k $d/linux.db | cut -f1)
 echo "Linux: a shell's file, variable, folder and background counter ($at, then $now, then $after) went on from $d/linux.db ($size KiB) in another process"
+
+# ---- Linux: autosaves (docs/linux.md#snapshots-smaller-and-in-the-background). The first snapshot above within its
+# bound; then a shell autosaved every second, the newest two kept: each autosave after the first copies only what
+# changed, the old ones and the chunks only they held go, and a second process goes on from the last one ----
+first=$(tr -d '\r' < $d/linux1.txt | sed -n 's/^pisco: snapshot .*(\([0-9]*\) new, \([0-9]*\) KiB gzipped).*/\2/p' | head -1)
+[ -n "$first" ] && [ "$first" -le "${SNAPSHOT_KIB_MAX:-4096}" ] || fail "the shell's snapshot is ${first:-?} KiB gzipped, more than ${SNAPSHOT_KIB_MAX:-4096} KiB ($d/linux1.txt)"
+rm -f $d/auto.db*
+input3() ({ printf '%s\n' 'mount -t devtmpfs dev /dev; mount -t proc proc /proc; cd /tmp' \
+    '(i=0; while true; do i=$((i+1)); echo $i > /tmp/count; sleep 1; done) &' \
+    'sleep 8; echo "count at the end: $(cat /tmp/count)"; printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600; })
+SW_STATE=$d/auto.db SW_AUTOSAVE=1 SW_AUTOSAVE_KEEP=2 SW_CONSOLE=tty SW_CMDLINE="$cmd" timeout 600 node web/run-node.mjs $img < <(input3) > $d/auto1.txt 2>&1
+out=$(tr -d '\r' < $d/auto1.txt)
+n=$(grep -c '^pisco: snapshot .* (autosave)' <<< "$out"); waits=$(sed -n 's/^pisco: snapshot at .*, the machine waited \([0-9.]*\) ms$/\1/p' <<< "$out" | tr '\n' ' ')
+[ "$n" -ge 4 ] || fail "$n autosaves in 8 s, not one a second ($d/auto1.txt)"
+grep -q '^pisco: pruned ' <<< "$out" || fail "no autosave was pruned ($d/auto1.txt)"
+# (the last autosaves copied a part of the memory: what changed, and the runtime's own)
+later=$(grep '^pisco: snapshot at .* chunks looked at' <<< "$out" | tail -n +2 | sed -n 's/.*: \([0-9]*\) of \([0-9]*\) chunks looked at.*/\1 \2/p' | awk '$1 * 4 > $2' | wc -l)
+[ "$later" = 0 ] || fail "an autosave after the first looked at more than a quarter of the memory ($d/auto1.txt)"
+node --input-type=module - $d/auto.db > $d/auto-check.txt <<'JS' || fail "the autosaves' file is not as it should be: $(cat $d/auto-check.txt)"
+const sdk = await import('./out/npm/node_modules/agentfs-sdk/dist/index_node.js'), st = await import('./web/state.mjs');
+const afs = await sdk.AgentFS.open({ path: process.argv[2] }), list = await st.listSnapshots(afs), held = new Set();
+for (const m of list) for (const [, h] of (await st.readJSON(afs, `/machine/snapshots/${m.id}.json`)).chunks) held.add(h);
+const dir = (await afs.fs.stat('/machine/chunks')).ino, stored = (await afs.getDatabase().prepare('SELECT name FROM fs_dentry WHERE parent_ino = ?').all(dir)).length;
+console.log(`${list.length} snapshots, ${stored} chunks stored, ${held.size} held`);
+if (list.length !== 2 || !list.every((m) => m.auto) || stored !== held.size) process.exit(1);
+JS
+input4() ({ printf '%s\n' 'sleep 2; echo "count gone on: $(cat /tmp/count)"' 'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600; })
+SW_STATE=$d/auto.db SW_CONSOLE=tty timeout 600 node web/run-node.mjs $img < <(input4) > $d/auto2.txt 2>&1
+gone=$(tr -d '\r' < $d/auto2.txt | sed -n 's/^count gone on: \([0-9]*\)$/\1/p' | tail -1)
+[ -n "$gone" ] && [ "$gone" -ge 3 ] || fail "the shell did not go on from its last autosave ($d/auto2.txt)"
+echo "Linux: the snapshot $first KiB gzipped; $n autosaves in 8 s (the machine waited $waits ms), the newest 2 kept ($(cat $d/auto-check.txt)); the last went on in another process (count $gone)"

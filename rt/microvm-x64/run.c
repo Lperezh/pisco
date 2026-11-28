@@ -410,6 +410,8 @@ int main(void) {
   ram_size = mib << 20; ram = aligned_alloc(4096, ram_size);
   if (!ram) rt_fatal("machine: no room for %llu MiB of RAM", mib);
   memset(ram, 0, ram_size);
+  ram_dirty = malloc(ram_size >> 12); if (!ram_dirty) rt_fatal("machine: no room for %llu MiB of RAM", mib);
+  memset(ram_dirty, 1, ram_size >> 12);   // (all of it written: until the first snapshot, nothing is left out)
   // the CPU as the 64-bit boot protocol leaves it: long mode, paging, interrupts off, the kernel's segments
   mc.cr0 = 0x80050033; mc.cr4 = 0x20; mc.efer = 0xD01; mc.cpl = 0; mc.seg[S_CS] = 0x08; mc.seg[S_SS] = mc.seg[S_DS] = mc.seg[S_ES] = 0x10;
   mc.apic_base = 0xFEE00900; mc.pat = 0x0007040600070406ull;
