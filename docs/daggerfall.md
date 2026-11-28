@@ -68,7 +68,7 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
 | Main menu, keyboard, in Chrome | yes (headless Chrome, WebGPU page): S starts a new game |
 | Character creation | yes, all of it, in Node and in Chrome (the same session, the same frames) |
 | The first dungeon | Privateer's Hold: lit and textured walls, floor, the HUD and compass; walking and turning. Node and Chrome match the DOSBox oracle |
-| Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's, the dungeon's). Music: not yet (below) |
+| Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's, the dungeon's), and the dungeon's FM music through the lifted HMI MIDI driver into an OPL3. The intro and main menu play no music, as on DOSBox |
 
 A full run from the main menu to walking in the dungeon takes about 6 minutes in Node and about 8 in headless
 Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
@@ -88,13 +88,20 @@ one F2h forces), mixed at 48 kHz (`rt/mixer.c`). With `SOUND=steam`, `tools/dagg
 `HMISET.CFG`, and the intro's and the dungeon's sounds play.
 
 Music goes through HMI's OPL2 MIDI driver (`fmmidi.com` in `HMIMDRV.386`, device a002h at 388h) to an OPL3
-(`rt/dos/opl.c`: Nuked OPL3, with its two timers modelled for the driver's detection). The driver is found and
-initialized, and the game sends it its instrument banks (`MELODIC.BNK`, `DRUM.BNK`) and controller resets; the main
-menu plays no song. The driver's initialization writes its own data selector over four `mov ax, 0FFFFh` of its
-code. The lifter marks those as patched fields; read where the game loaded the driver (`SW_DOS_DRIVER_FIELDS=1`),
-the driver plays the first dungeon's song, but its note-on (`0x201e` in the driver) then reads out of memory and the
-run stops. So that is off by default, and there is no music yet. The next step is the address it reads there (a
-far pointer to an instrument, from the banks the game gave it).
+(`rt/dos/opl.c`: Nuked OPL3, with its two timers modelled for the driver's detection). The game sends the driver
+its instrument banks (`MELODIC.BNK`, `DRUM.BNK`), then the song's events, and the driver plays them on the chip.
+Two things in the lift made that work:
+
+- The driver's initialization writes its own data selector over four `mov ax, 0FFFFh` of its code. The lifter
+  marks those as patched fields, and they are read where the game loaded the driver (`dos_blob_delta`, set by
+  `rt/dos/blob.c` for each call into a driver). Without that, the driver reads its data from linear 0 and plays
+  nothing.
+- LEA adds no segment base. In code that reads memory through DS with a base of its own (the drivers), LEA used to
+  get the base too, and the driver's instrument pointers pointed out of memory on the first note.
+
+As on DOSBox (Steam's `HMISET.CFG`), the intro and the main menu play no music: the first song starts in
+Privateer's Hold. `SW_DOS_DRIVER_LOG=1` logs the calls into the music driver, and `SW_OPL_LOG=1` logs the chip's
+register writes.
 
 ## Licensing
 

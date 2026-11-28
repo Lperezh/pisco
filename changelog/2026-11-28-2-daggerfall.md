@@ -1,5 +1,5 @@
 ---
-title: Daggerfall, a DOS game, into its first dungeon, with sound
+title: Daggerfall, a DOS game, into its first dungeon, with sound and music
 ---
 The Elder Scrolls II: Daggerfall (1996, free on Steam) runs lifted: `FALL.EXE` is a 32-bit DOS program under the
 CauseWay extender, and pisco lifts it to WebAssembly and runs it on a new DOS runtime, with no emulator. In Node and
@@ -16,6 +16,6 @@ and turns in the textured, lit dungeon, as on DOSBox. The game's files stay outs
   - placeholders many instructions share (100000) are fields too: the texture-mapping spans.
 - **Odd control flow**: overlapping instructions, and "calls" that discard their own return address.
 - **Sound**: HMI's drivers, code the game loads at run time, are lifted with it and found by their bytes. A Sound
-  Blaster plays what they send, and an OPL3 (Nuked OPL3, LGPL-2.1-or-later) is there for the FM music driver.
+  Blaster plays what they send, and an OPL3 (Nuked OPL3, LGPL-2.1-or-later) plays the dungeon's FM music.
 
-Still missing: music (the FM driver's note-on reads out of memory), and saving and loading a game in the page.
+Still missing: saving and loading a game in the page.
