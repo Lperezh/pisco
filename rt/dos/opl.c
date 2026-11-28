@@ -11,7 +11,7 @@ static opl3_chip chip;
 static int started;
 static u16 index_reg;
 static u8 t1, t2, timer_ctl, status;
-static u64 t1_start, t2_start; static unsigned reads_since;
+static u64 t1_start, t2_start; static unsigned reads_since, notes;
 
 static void mix(Cpu *c, float *out, u32 frames, void *ctx) {
   (void)c; (void)ctx;
@@ -45,6 +45,8 @@ void dos_opl_out(u16 port, u8 v) {
     timer_ctl = v; return;
   }
   start();
+  if ((index_reg & 0xF0) == 0xB0 && (v & 0x20) && !(notes++ % 1000))   // a note on: the first, then every 1000th, in the log
+    rt_log("dos: OPL3 note on %u (register %03x = %02x)", notes, index_reg, v);
   pthread_mutex_lock(&mixer_lock);
   OPL3_WriteReg(&chip, index_reg, v);
   pthread_mutex_unlock(&mixer_lock);

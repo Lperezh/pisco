@@ -26,15 +26,19 @@ static int blob_at(u32 base) {
 
 void dos_call_far(Cpu *c, u16 sel, u32 off) {
   u32 base = (sel >> 3) < DESCS ? dos_desc[sel >> 3].base : 0;
-  u16 cs = c->sel[1]; u32 home = dos_blob_home, size = dos_blob_size;
+  u16 cs = c->sel[1]; u32 home = dos_blob_home, size = dos_blob_size, delta = dos_code_delta;
   c->sel[1] = sel;
-  if (!base) { dos_blob_home = dos_blob_size = 0; rt_call(c, off); }
+  if (!base) { dos_blob_home = dos_blob_size = 0; dos_code_delta = 0; rt_call(c, off); }
   else {
     int k = blob_at(base);
     if (k < 0) rt_fatal("dos: a far call to %x:%x (memory at 0x%x), which holds no code the lifter knows", sel, off, base);
     static int said; if (!said++) rt_log("dos: a far call into code the program loaded: %x:%x, base 0x%x, lifted at 0x%x", sel, off, base, rt_dos_blobs[2 * k]);
     dos_blob_home = rt_dos_blobs[2 * k]; dos_blob_size = rt_dos_blobs[2 * k + 1];
+    // its patched fields (its own selector) read from where it was loaded: SW_DOS_DRIVER_FIELDS=1, for now (music
+    // then plays in HMI's FM driver, but its note-on runs out of memory in the first dungeon: docs/daggerfall.md)
+    static int fields = -1; if (fields < 0) fields = getenv("SW_DOS_DRIVER_FIELDS") != 0;
+    if (fields) dos_code_delta = base - dos_blob_home;
     rt_dispatch(c, dos_blob_home + off);
   }
-  dos_blob_home = home; dos_blob_size = size; c->sel[1] = cs;
+  dos_blob_home = home; dos_blob_size = size; dos_code_delta = delta; c->sel[1] = cs;
 }

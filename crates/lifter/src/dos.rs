@@ -343,6 +343,16 @@ impl Image {
                         }
                     }
                 }
+                // its own selector, which its initialization writes over a `mov r16, 0FFFFh` before a segment load:
+                // a patched field (main.rs), read where the program loaded it (rt/dos/blob.c sets dos_code_delta)
+                for (&ip, _) in &flood {
+                    let mut dec = iced_x86::Decoder::with_ip(32, &code[(ip - home) as usize..], ip, iced_x86::DecoderOptions::NONE);
+                    let i = dec.decode();
+                    if i.mnemonic() == iced_x86::Mnemonic::Mov && i.op_count() == 2 && i.op1_kind() == iced_x86::OpKind::Immediate16 && i.immediate16() == 0xFFFF {
+                        let co = dec.get_constant_offsets(&i);
+                        self.patched.insert(ip + co.immediate_offset() as u64);
+                    }
+                }
                 seeds.extend(more);
                 self.seeds.extend(seeds.iter().copied());
                 home = (home + size + 0xFFF) & !0xFFF;
