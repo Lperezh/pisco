@@ -23,6 +23,7 @@ extern Machine mc;
 
 // ---- memory (mmu.c) ----
 extern u8 *ram; extern u64 ram_size;
+extern u8 *ram_dirty;   // a byte for each 4 KiB page of RAM: 1 once written since the last snapshot (snapshot.c)
 enum { PF_P = 1, PF_W = 2, PF_U = 4, PF_I = 16 };
 // a virtual address's physical one through the page tables: 0, or a page fault's error code; *writable set
 int mmu_walk(u64 va, int write, int user, u64 *pa, int *writable);
