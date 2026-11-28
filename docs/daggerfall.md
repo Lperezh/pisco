@@ -68,7 +68,7 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
 | Main menu, keyboard, in Chrome | yes (headless Chrome, WebGPU page): S starts a new game |
 | Character creation | yes, all of it, in Node and in Chrome (the same session, the same frames) |
 | The first dungeon | Privateer's Hold: lit and textured walls, floor, the HUD and compass; walking and turning. Node and Chrome match the DOSBox oracle |
-| Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's). No music yet (FM synthesis) |
+| Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's, the dungeon's). Music: not yet (below) |
 
 A full run from the main menu to walking in the dungeon takes about 6 minutes in Node and about 8 in headless
 Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
@@ -85,12 +85,22 @@ driver by its first 64 bytes and runs the lifted one (`rt/dos/blob.c`). Its inte
 The Sound Blaster (`rt/dos/sb.c`) is a DSP 2.01 at 220h, IRQ 5, DMA 1, what Steam's `HMISET.CFG` names. It does
 8-bit single-cycle and auto-init DMA, the time constant, the speaker, and the IRQ a block's end raises (and the
 one F2h forces), mixed at 48 kHz (`rt/mixer.c`). With `SOUND=steam`, `tools/daggerfall-dir.sh` keeps Steam's
-`HMISET.CFG`, and the intro's sound plays. Music needs an OPL2/OPL3 (the MIDI driver Steam picks drives the Sound
-Blaster's FM chip at 388h), which the runtime does not have yet: detection finds no chip, and the game plays no
-music.
+`HMISET.CFG`, and the intro's and the dungeon's sounds play.
+
+Music goes through HMI's OPL2 MIDI driver (`fmmidi.com` in `HMIMDRV.386`, device a002h at 388h) to an OPL3
+(`rt/dos/opl.c`: Nuked OPL3, with its two timers modelled for the driver's detection). The driver is found and
+initialized, and the game sends it its instrument banks (`MELODIC.BNK`, `DRUM.BNK`) and controller resets; the main
+menu plays no song. The driver's initialization writes its own data selector over four `mov ax, 0FFFFh` of its
+code. The lifter marks those as patched fields; read where the game loaded the driver (`SW_DOS_DRIVER_FIELDS=1`),
+the driver plays the first dungeon's song, but its note-on (`0x201e` in the driver) then reads out of memory and the
+run stops. So that is off by default, and there is no music yet. The next step is the address it reads there (a
+far pointer to an instrument, from the banks the game gave it).
 
 ## Licensing
 
-Everything added for this is our own code, GPL-2.0-or-later. No code from DOSBox, CauseWay or HMI is used. DOSBox
-(GPL-2.0) only ran the game to compare screens. The game's files are Bethesda's and are never committed: the run
-folder links to the Steam copy.
+Everything added for this is our own code, GPL-2.0-or-later, except Nuked OPL3 (`rt/dos/third_party/opl3.c`,
+`opl3.h`, by Nuke.YKT, LGPL-2.1-or-later, vendored unchanged and listed in `REUSE.toml` and `LICENSING.md`).
+LGPL-2.1-or-later code may be combined into a GPL-2.0-or-later work (LGPL-2.1 section 3 lets it be relicensed to
+GPL-2.0 or later), so the runtime as a whole stays GPL-2.0-or-later. No code from DOSBox, CauseWay or HMI is used.
+DOSBox (GPL-2.0) only ran the game to compare screens. The game's files are Bethesda's and are never committed: the
+run folder links to the Steam copy.

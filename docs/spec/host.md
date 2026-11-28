@@ -89,6 +89,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
 | `SW_DISK` | run | the machine: a virtio disk, a file or `<n>M` of zeros |
+| `SW_DOS_DRIVER_FIELDS` | debug | a DOS app: an HMI driver's patched fields (its own selector) read where the program loaded it (rt/dos/blob.c; off by default: docs/daggerfall.md) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
 | `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's |
