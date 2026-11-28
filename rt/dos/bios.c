@@ -83,6 +83,7 @@ void dos_mouse_poll(void) {
 }
 void dos_int33(Cpu *c, RealRegs *r, int pm) {
   (void)c; (void)pm;
+  { static u32 seen_fn; u32 fn = (u16)r->eax; if (fn < 32 && !(seen_fn & 1u << fn)) { seen_fn |= 1u << fn; DOS_LOG("dos: int 33h function 0x%x (first use)", fn); } }
   switch ((u16)r->eax) {
   case 0x00: case 0x21: LO16(r->eax, 0xFFFF); LO16(r->ebx, 2); mouse_shown = 0; return;
   case 0x01: mouse_shown = 1; return;

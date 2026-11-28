@@ -85,15 +85,21 @@ void dos_vga_present(void) {
     const u8 *src = (const u8 *)GP(0xA0000); u32 *dst = (u32 *)rgba;
     for (u32 i = 0; i < 320 * 200; i++) dst[i] = lut[src[i]];
   } else text_picture();
-  if (texture == 0 || tex_w != width || tex_h != height) {
-    texture = texture ? texture + 1 : 0x7001; tex_w = width; tex_h = height;
-    u32 w[14] = { texture, 2, 28, width, 0, height, 1, 1, 1, 0, 0, 0, 0, 0 };   // a 2D RGBA8 texture (DXGI_FORMAT_R8G8B8A8_UNORM)
+  // the picture is always 640x400, as a VGA shows mode 13h (each pixel doubled across and its lines scanned twice):
+  // one size for the page's canvas and a recording, whatever the mode
+  if (texture == 0) {
+    texture = 0x7001; tex_w = 640; tex_h = 400;
+    u32 w[14] = { texture, 2, 28, tex_w, 0, tex_h, 1, 1, 1, 0, 0, 0, 0, 0 };   // a 2D RGBA8 texture (DXGI_FORMAT_R8G8B8A8_UNORM)
     rt_gpu_rec_words(GPU_R_RESOURCE, w, 14);
   }
-  u32 pitch = width * 4;
-  u8 *p = rt_gpu_rec_begin(GPU_R_WRITE_TEXTURE, 36 + height * pitch); u32 *w = (u32 *)p;
-  w[0] = texture; w[1] = 0; w[2] = 0; w[3] = 0; w[4] = 0; w[5] = width; w[6] = height; w[7] = 1; w[8] = pitch;
-  memcpy(p + 36, rgba, (size_t)height * pitch);
+  u32 pitch = tex_w * 4;
+  u8 *p = rt_gpu_rec_begin(GPU_R_WRITE_TEXTURE, 36 + tex_h * pitch); u32 *w = (u32 *)p;
+  w[0] = texture; w[1] = 0; w[2] = 0; w[3] = 0; w[4] = 0; w[5] = tex_w; w[6] = tex_h; w[7] = 1; w[8] = pitch;
+  if (width == tex_w) memcpy(p + 36, rgba, (size_t)tex_h * pitch);
+  else {
+    const u32 *src = (const u32 *)rgba; u32 *dst = (u32 *)(p + 36);
+    for (u32 y = 0; y < tex_h; y++) for (u32 x = 0; x < tex_w; x++) dst[y * tex_w + x] = src[(y * height / tex_h) * width + x * width / tex_w];
+  }
   rt_gpu_rec_end_quiet();
   rt_gpu_present(texture, ++frames, 1);
   static int dump_raw = -1; static u32 max_frames;
