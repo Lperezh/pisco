@@ -13,6 +13,12 @@
 //
 // Not done: extended attributes (none: ENODATA), locks (always granted, as with one client), access checks (the
 // guest's own: the server does what it is asked).
+//
+// Its new rows are numbered as web/state.mjs numbers its own (freeRowId): an inode and its directory entry by the hash
+// of the file's path, another name for it (a hard link) by the hash of that name's path, so that new files on two
+// replicas of one state file that have diverged do not take each other's rows (Turso's sync keeps the last push of each
+// row): a file made at one path on both is the same rows, the last push's.
+import { freeRowId, makeFolder } from './state.mjs';
 
 const S_IFMT = 0o170000, S_IFDIR = 0o040000, S_IFREG = 0o100000, S_IFLNK = 0o120000;
 const E = { PERM: 1, NOENT: 2, IO: 5, BADF: 9, EXIST: 17, XDEV: 18, NOTDIR: 20, ISDIR: 21, INVAL: 22, MFILE: 24, NOSYS: 38, NOTEMPTY: 39, NODATA: 61, OPNOTSUPP: 95, STALE: 116 };
@@ -74,15 +80,21 @@ export function createP9Server({ db, root, toBuffer = (u8) => u8, log = () => {}
   const isDir = (r) => (r.mode & S_IFMT) === S_IFDIR;
   const dirOf = async (n) => { const r = await inode(fid(n).ino); if (!isDir(r)) fail(E.NOTDIR); return r; };
   const touchDir = (ino) => { const [s, ns] = now(); return q('UPDATE fs_inode SET mtime = ?, mtime_nsec = ?, ctime = ?, ctime_nsec = ? WHERE ino = ?').run(s, ns, s, ns, ino); };
+  // a folder's path in the database, from its root (inode 1), by its names
+  const pathOf = async (ino) => {
+    const names = [];
+    for (let at = ino; at !== 1;) { const d = await q('SELECT parent_ino, name FROM fs_dentry WHERE ino = ? LIMIT 1').get(at); if (!d) fail(E.STALE); names.unshift(d.name); at = Number(d.parent_ino); }
+    return `/${names.join('/')}`;
+  };
   const create = async (dir, name, mode, uid, gid, rdev = 0) => {
     if (!name || name === '.' || name === '..' || name.includes('/')) fail(E.INVAL);
     if (await lookup(dir, name) !== null) fail(E.EXIST);
-    const [s, ns] = now();
-    const { ino } = await q('INSERT INTO fs_inode (mode, nlink, uid, gid, size, atime, mtime, ctime, rdev, atime_nsec, mtime_nsec, ctime_nsec) VALUES (?, 1, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?) RETURNING ino')
-      .get(mode, uid, gid, s, s, s, rdev, ns, ns, ns);
-    await q('INSERT INTO fs_dentry (name, parent_ino, ino) VALUES (?, ?, ?)').run(name, dir, ino);
+    const [s, ns] = now(), path = `${(await pathOf(dir)).replace(/\/$/, '')}/${name}`, ino = await freeRowId(dbNow(), path);
+    await q('INSERT INTO fs_inode (ino, mode, nlink, uid, gid, size, atime, mtime, ctime, rdev, atime_nsec, mtime_nsec, ctime_nsec) VALUES (?, ?, 1, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)')
+      .run(ino, mode, uid, gid, s, s, s, rdev, ns, ns, ns);
+    await q('INSERT INTO fs_dentry (id, name, parent_ino, ino) VALUES (?, ?, ?, ?)').run(await freeRowId(dbNow(), path, 'fs_dentry', 'id'), name, dir, ino);
     await touchDir(dir);
-    return inode(Number(ino));
+    return inode(ino);
   };
   // a name gone from its folder: its inode too when no other name has it
   const unlink = async (dir, name, ino) => {
@@ -245,7 +257,7 @@ export function createP9Server({ db, root, toBuffer = (u8) => u8, log = () => {}
       const dn = m.u32(), d = fid(dn), f = fid(m.u32()), name = m.str(); await dirOf(dn);
       if (isDir(await inode(f.ino))) fail(E.PERM);
       if (await lookup(d.ino, name) !== null) fail(E.EXIST);
-      await q('INSERT INTO fs_dentry (name, parent_ino, ino) VALUES (?, ?, ?)').run(name, d.ino, f.ino);
+      await q('INSERT INTO fs_dentry (id, name, parent_ino, ino) VALUES (?, ?, ?, ?)').run(await freeRowId(dbNow(), `${(await pathOf(d.ino)).replace(/\/$/, '')}/${name}`, 'fs_dentry', 'id'), name, d.ino, f.ino);
       const [s, ns] = now(); await q('UPDATE fs_inode SET nlink = nlink + 1, ctime = ?, ctime_nsec = ? WHERE ino = ?').run(s, ns, f.ino); await touchDir(d.ino);
     },
     async 76(m) {       // Tunlinkat: dirfid name flags (AT_REMOVEDIR)
@@ -333,10 +345,10 @@ export function p9Refuse(memory, req, reply, code = E.NOSYS) {
   return 11;
 }
 
-// the shared folder's inode: `path` in the database, made (with its parents) when it is not there
+// the shared folder's inode: `path` in the database, made (with its parents, numbered by their paths) when it is not there
 export async function shareRoot(afs, path) {
   const parts = path.split('/').filter(Boolean);
-  for (let k = 1; k <= parts.length; k++) { const p = '/' + parts.slice(0, k).join('/'); try { await afs.fs.mkdir(p); } catch {} }
+  try { await makeFolder(afs, path); } catch {}   // (a file there: said below)
   const st = await afs.fs.stat('/' + parts.join('/'));
   if (!st.isDirectory()) throw new Error(`SW_9P: ${path} in the state file is not a folder`);
   return st.ino;

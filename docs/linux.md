@@ -720,10 +720,14 @@ open, and the loop goes on: its file holds 1 to n in order, so no write was lost
 Not done: the page (its worker answers every 9P message with an error: the server would run on its main thread,
 where `web/browser/state.js` keeps the database), extended attributes (none), locks (always granted), and a file the
 host writes while the machine runs (the CLI and the run would both have the file open; between runs it works).
-Files the guest writes on two replicas of one file that have diverged collide: AgentFS numbers inodes one after
-another, Turso's sync keeps the last push of each row, so two devices' new files get the same numbers and one
-overwrites the other. The server allocates every inode in one place (`create` in `web/p9.mjs`), where a numbering
-that does not collide can go.
+Files the guest makes on two replicas of one file that have diverged do not collide: Turso's sync keeps the last
+push of each row, so the server numbers a new file's inode and directory entry as `web/state.mjs` numbers its own
+(S2), by the hash of the file's path (`freeRowId`; the shared folder and its parents too), not one after another as
+AgentFS does. Two devices' new files at different paths are different rows, and both are kept. What is not merged is
+one file changed on both: a file made at one path on both devices is the same rows, the last push's, and a file both
+write is kept chunk by chunk (4 KiB rows), each the last push's, so it can hold some of each device's writes. A file
+renamed on one device and made again at its old path on the other gets the next hash (`<path>#1`) there, and both
+are kept.
 
 ## Limits
 
