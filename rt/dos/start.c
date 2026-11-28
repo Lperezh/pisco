@@ -18,6 +18,7 @@ int dos_strict(void) { static int s = -1; if (s < 0) { const char *e = getenv("S
 // An indirect call or jump: a default interrupt handler (an old vector the program chains to), an `int n; ret`
 // stub (Watcom's int386 calls the one for n in a table of them), or lifted code
 void rt_call(Cpu *c, u64 t) {
+  if (dos_blob_home && t < dos_blob_size) t += dos_blob_home;   // a loaded driver's own offset (blob.c)
   u32 a = (u32)t;
   if (dos_is_stub(a)) { dos_stub(c, a); return; }
   if (a < 0x100000000ull - 3 && M8(a) == 0xCD && M8(a + 2) == 0xC3 && a >= rt_modules[0].base && a < rt_modules[0].base + rt_modules[0].size) {

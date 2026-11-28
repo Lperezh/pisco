@@ -282,3 +282,79 @@ fn decodes_to_return(bytes: &[u8], ip: u64) -> bool {
     }
     false
 }
+
+/// HMI's Sound Operating System drivers (`HMIDRV.386`, `HMIMDRV.386` beside the program): code the program reads
+/// from the file at run time into memory of its own and far-calls through a selector whose base is that memory.
+/// Each driver is lifted at a home address of its own after the image (its offsets from 0 are its addresses there),
+/// its data read through DS (main.rs DOS_DS); rt/dos/blob.c finds which driver a selector's memory holds by its
+/// first bytes, and runs the lifted one. (home, size, the driver's bytes)
+pub static BLOBS: std::sync::Mutex<Vec<(u64, u64, Vec<u8>)>> = std::sync::Mutex::new(Vec::new());
+
+/// The drivers of an HMI driver file: a name (32 bytes), 4 words (sizes, the device's id, flags), then the driver
+pub fn hmi_drivers(d: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut p = 0x2c;
+    while p + 48 <= d.len() {
+        let name: Vec<u8> = d[p..p + 32].iter().copied().take_while(|&b| b != 0).collect();
+        if name.is_empty() || !name.iter().all(|b| b.is_ascii_graphic()) { break; }
+        let size = u32::from_le_bytes(d[p + 36..p + 40].try_into().unwrap()) as usize;
+        if size == 0 || p + 48 + size > d.len() { break; }
+        out.push((String::from_utf8_lossy(&name).into_owned(), d[p + 48..p + 48 + size].to_vec()));
+        p += 48 + size;
+    }
+    out
+}
+
+impl Image {
+    /// Lifts the HMI drivers in `dir` with the program (BLOBS); the number of drivers
+    pub fn add_hmi_drivers(&mut self, dir: &std::path::Path) -> usize {
+        let Ok(list) = std::fs::read_dir(dir) else { return 0 };
+        let mut files: Vec<std::path::PathBuf> = list.filter_map(|e| e.ok()).map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| { let n = n.to_ascii_uppercase(); n.starts_with("HMI") && n.ends_with(".386") && n != "HMIDET.386" })).collect();
+        files.sort();
+        let mut home = (self.base + self.size + 0xFFFF) & !0xFFFF;
+        let mut blobs = BLOBS.lock().unwrap();
+        let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
+        for f in files {
+            let Ok(data) = std::fs::read(&f) else { continue };
+            for (_, code) in hmi_drivers(&data) {
+                if code.len() < 0x40 || !seen.insert(code.clone()) { continue; }
+                let size = code.len() as u64;
+                // where it starts (its first instruction: `jmp` to the dispatcher), and the offsets of its functions:
+                // the table between its header and that code (and any word of it that is code up to a return)
+                let mut seeds = vec![home];
+                let jmp_to = if code[0] == 0xE9 { (5 + i32::from_le_bytes(code[1..5].try_into().unwrap()) as i64) as u64 } else { 0 };
+                for o in 0x40..(jmp_to.min(size) as usize).saturating_sub(3) {
+                    let v = u32::from_le_bytes(code[o..o + 4].try_into().unwrap()) as u64;
+                    if v >= 0x40 && v < size && v >= jmp_to.min(size) / 2 && decodes_to_return(&code[v as usize..], home + v) { seeds.push(home + v); }
+                }
+                self.sections.push((home, code.clone(), size));
+                self.text.push((home, home + size));
+                blobs.push((home, size, code.clone()));
+                let flood = self.flood(&seeds);
+                // and handlers it installs (`mov edx, offset handler` for DPMI 0205h): an immediate that is code
+                let mut more = Vec::new();
+                for (&ip, _) in &flood {
+                    let i = iced_x86::Decoder::with_ip(32, &code[(ip - home) as usize..], ip, iced_x86::DecoderOptions::NONE).decode();
+                    for k in 0..i.op_count() {
+                        if matches!(i.op_kind(k), iced_x86::OpKind::Immediate32 | iced_x86::OpKind::Immediate8to32) {
+                            let v = i.immediate(k);
+                            if v >= 0x40 && v < size && !flood.contains_key(&(home + v)) && decodes_to_return(&code[v as usize..], home + v) && !flood.range(..home + v).next_back().is_some_and(|(_, &e)| e > home + v) { more.push(home + v); }
+                        }
+                    }
+                }
+                seeds.extend(more);
+                self.seeds.extend(seeds.iter().copied());
+                home = (home + size + 0xFFF) & !0xFFF;
+            }
+        }
+        self.seeds.sort(); self.seeds.dedup();
+        let n = blobs.len();
+        if n > 0 {
+            self.size = home - self.base;
+            self.ranges = vec![(self.base, self.base + self.size)];
+            eprintln!("HMI drivers: {n} lifted with the program, at 0x{:x}..0x{home:x}", blobs[0].0);
+        }
+        n
+    }
+}

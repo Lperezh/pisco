@@ -119,3 +119,11 @@ void dos_vga_frame_due(void) {
   next_frame_us = (next_frame_us && now - next_frame_us < 100000 ? next_frame_us : now) + 16667;
   dos_vga_present();
 }
+// a session's `shot` step (rt/input.c): the checkpoint line, and the frame just presented marked for the host to
+// save (the page sends it to tools/serve.mjs --shots: <the wasm's folder>/shots/<name>.png)
+void rt_session_shot(const char *name, u32 frame) {
+  rt_log("checkpoint %s frame %u", name, frame);
+  if (!rt_gpu_ring) return;
+  char text[64]; int n = snprintf(text, sizeof text, "shot %s", name);
+  u8 *p = rt_gpu_rec_begin(GPU_R_MARK, (u32)n); memcpy(p, text, (size_t)n); rt_gpu_rec_end();
+}

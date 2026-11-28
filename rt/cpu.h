@@ -218,6 +218,7 @@ static inline void dos_ret(Cpu *c, u32 t) { dos_rt = t; if (__builtin_expect(t <
 extern u32 dos_code_delta;
 void dos_note_copy(u32 dst, u32 src, u32 bytes);
 int dos_call_copy(struct Cpu *c, u64 t);
+void dos_call_far(struct Cpu *c, u16 sel, u32 off);   // a far call: to the program, or to a driver it loaded (rt/dos/blob.c)
 #define DOS_POLL() do { if (__builtin_expect(--dos_budget < 0, 0)) dos_poll(c); } while (0)
 #endif
 

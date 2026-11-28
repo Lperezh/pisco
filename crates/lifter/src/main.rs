@@ -1428,7 +1428,7 @@ impl Emit<'_> {
             if let Some(s) = self.insn32(i, f, entries, entry) {
                 // a DOS program's call: the flags are the callee's (its `ret` left them in c->eflags)
                 // (and the callee's start with the caller's)
-                if self.img.dos && m == M::Call && (s.contains("rt_call(") || s.contains(");f_")) {
+                if self.img.dos && m == M::Call && (s.contains("rt_call(") || s.contains("dos_call_far(") || s.contains(");f_")) {
                     return if s.ends_with("return;") { format!("c->eflags=eflags_get(c,&f);{s}") } else { format!("c->eflags=eflags_get(c,&f);{s}eflags_set(c,&f,c->eflags);") };
                 }
                 return s;
@@ -1839,8 +1839,8 @@ impl Emit<'_> {
                 format!("{{u32 a_={};u16 s_=M16(a_+{w});{}rt_wseg(c,{s},s_);}}", ea(i), wr(i, 0, &format!("M{}(a_)", w * 8)))
             }
             // far calls and returns: the selector is pushed and popped beside the offset; the code is all one segment
-            M::Call if i.is_call_far_indirect() => format!("{{u32 a_={};u32 t=M32(a_);PUSH32(rt_rseg(c,1));PUSH32(0x{next:x}u);rt_call(c,t);}}", ea(i)),
-            M::Call if i.is_call_far() => format!("PUSH32(rt_rseg(c,1));PUSH32(0x{next:x}u);rt_call(c,0x{:x}u);", i.far_branch32()),
+            M::Call if i.is_call_far_indirect() => format!("{{u32 a_={};u32 t=M32(a_);u16 s_=M16(a_+4);PUSH32(rt_rseg(c,1));PUSH32(0x{next:x}u);dos_call_far(c,s_,t);}}", ea(i)),
+            M::Call if i.is_call_far() => format!("PUSH32(rt_rseg(c,1));PUSH32(0x{next:x}u);dos_call_far(c,0x{:x},0x{:x}u);", i.far_branch_selector(), i.far_branch32()),
             M::Jmp if i.is_jmp_far_indirect() => format!("{{u32 t=M32({});rt_call(c,t);return;}}", ea(i)),
             // (a far return to a default interrupt handler: chaining to the vector it replaced, `push cs:eip; retf`)
             M::Retf => format!("{{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+{});c->eflags=eflags_get(c,&f);if(dos_is_stub(t_))dos_stub(c,t_);return;}}", 8 + if i.op_count() == 1 { i.immediate(0) } else { 0 }),
@@ -2175,7 +2175,9 @@ impl Emit<'_> {
         }
         if self.img.dos {
             let loads_ds = f.insns.values().any(|i| matches!(i.mnemonic(), Mnemonic::Lds) || (matches!(i.mnemonic(), Mnemonic::Mov | Mnemonic::Pop) && i.op_count() > 0 && i.op_kind(0) == OpKind::Register && i.op0_register() == Register::DS));
-            DOS_DS.with(|d| d.set(loads_ds));
+            // (an HMI driver's code reads its data through DS, whose base is where the program loaded it)
+            let in_blob = dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| entry >= *h && entry < h + n);
+            DOS_DS.with(|d| d.set(loads_ds || in_blob));
         }
         // instructions that overlap (a jump into the middle of another, Watcom's `test ax, imm` that hides a `mov` in its
         // immediate): the one before falls through to an instruction further on, which then needs a label
@@ -2723,6 +2725,7 @@ fn lift() {
         for (i, (a, ma)) in mods.iter().enumerate() { for (b, mb) in &mods[i + 1..] {
             if ma.base < mb.base + mb.size && mb.base < ma.base + ma.size { panic!("{b} overlaps {a} (one module holds programs at their own addresses)"); } } }
     }
+    if mods[0].1.dos { mods[0].1.add_hmi_drivers(dir); }
     let bits = mods[0].1.bits;
     if let Some((name, m)) = mods.iter().find(|(_, m)| m.bits != bits) {
         panic!("{name}: a {}-bit image in a {bits}-bit app (32- and 64-bit images cannot be lifted together)", m.bits);
@@ -2951,7 +2954,9 @@ fn lift() {
     let mut defs = Vec::new();
     let mut import_slots = Vec::new();
     for (k, (name, m)) in mods.iter().enumerate() {
-        let secs: Vec<String> = m.sections.iter().zip(&m.raw).map(|((va, d, vs), off)| format!("{{0x{va:x}ull,{off},{},{vs}}}", d.len())).collect();
+        // (not the HMI drivers lifted with a DOS program: the program reads them from their own file at run time)
+        let blobs: Vec<u64> = dos::BLOBS.lock().unwrap().iter().map(|b| b.0).collect();
+        let secs: Vec<String> = m.sections.iter().zip(&m.raw).filter(|((va, _, _), _)| !blobs.contains(va)).map(|((va, d, vs), off)| format!("{{0x{va:x}ull,{off},{},{vs}}}", d.len())).collect();
         writeln!(out, "static const ModuleSection secs_{k}[]={{{}}};", if secs.is_empty() { "{0}".into() } else { secs.join(",") }).unwrap();
         writeln!(out, "static const u64 relocs_{k}[]={{{}0}};", m.relocs.iter().map(|r| format!("0x{r:x}ull,")).collect::<String>()).unwrap();
         let dir = |n: usize| m.dirs.get(n).copied().unwrap_or((0, 0));
@@ -2963,7 +2968,7 @@ fn lift() {
         defs.push(format!(
             "{{\"{}\",0x{:x}ull,0x{:x}ull,0x{:x}ull,{},0x{:x}ull,0x{:x}ull,0x{:x}ull,{},0x{:x}ull,0x{:x}ull,{},secs_{k},{},relocs_{k},{},{},{}}}",
             name.replace('\\', "/"), m.base, m.orig_base, m.size, m.is_dll as u32, m.entry, va(9), va(3), dir(3).1, va(0), m.stack_reserve.max(1 << 20),
-            (k >= eager) as u32, m.sections.len(), m.relocs.len(), first_import, m.imports.len()
+            (k >= eager) as u32, secs.len(), m.relocs.len(), first_import, m.imports.len()
         ));
     }
     writeln!(out, "const ModuleDef rt_modules[]={{{}}};const unsigned rt_module_count={};", defs.join(","), mods.len()).unwrap();
@@ -2976,6 +2981,11 @@ fn lift() {
         // a DOS app: what its fixups write (address, value, width; the file has 0 there) and where its stack starts
         writeln!(out, "const u32 rt_dos_fixups[]={{{}0}};const unsigned rt_dos_fixup_count={};const u32 rt_dos_stack=0x{:x}u;",
             mods[0].1.dos_fixups.iter().map(|(a, v, w)| format!("0x{a:x},0x{v:x},{w},")).collect::<String>(), mods[0].1.dos_fixups.len(), mods[0].1.dos_stack).unwrap();
+        // the HMI drivers lifted with it: home, size, and the first 64 bytes each (dos.rs BLOBS, rt/dos/blob.c)
+        let blobs = dos::BLOBS.lock().unwrap();
+        writeln!(out, "const u32 rt_dos_blobs[]={{{}0}};const unsigned rt_dos_blob_count={};const unsigned char rt_dos_blob_heads[][64]={{{}{{0}}}};",
+            blobs.iter().map(|(h, n, _)| format!("0x{h:x},0x{n:x},")).collect::<String>(), blobs.len(),
+            blobs.iter().map(|(_, _, b)| format!("{{{}}},", b.iter().take(64).map(|x| format!("{x}")).collect::<Vec<_>>().join(","))).collect::<String>()).unwrap();
     }
     writeln!(out, "const u64 import_slots[]={{{}0}};", import_slots.iter().map(|(s, _, _)| format!("0x{s:x}ull,")).collect::<String>()).unwrap();
     writeln!(out, "const u64 import_targets[]={{{}0}};", import_slots.iter().map(|(_, _, t)| format!("0x{t:x}ull,")).collect::<String>()).unwrap();

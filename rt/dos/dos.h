@@ -47,6 +47,7 @@ void dos_int31(Cpu *c, Flags *f);          // dpmi.c
 
 // ---- interrupts (irq.c) ----
 typedef struct { u16 sel; u32 off; } FarPtr;
+extern u32 dos_blob_home, dos_blob_size;   // the loaded driver that runs (blob.c), 0: the program
 extern FarPtr dos_pm_vec[256];            // protected-mode vectors (DPMI 0204h/0205h, int 21h 25h/35h)
 extern u32 dos_real_vec[256];             // real-mode vectors seg:off (DPMI 0200h/0201h): kept, not called
 #define STUB_BASE 0xFFFF0000u              // a vector nobody set: its default handler (rt_call sees these addresses)
@@ -81,6 +82,7 @@ void dos_sb_out(u16 port, u8 v);
 u32 dos_dma_in(u16 port);
 void dos_dma_out(u16 port, u8 v);
 void dos_sb_init(void);
+int dos_sb_irq(void);   // an IRQ the card raised that its handler has not acknowledged
 
 extern const char *dos_exe;                // the program's file in the app's folder
 void dos_exit(u32 code) __attribute__((noreturn));

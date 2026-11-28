@@ -77,7 +77,7 @@ void dos_call_vector(Cpu *c, u32 v) {
   if (!setjmp(vf.jb)) {
     vframe = &vf;
     PUSH32(c->eflags | (was_if ? 0x200 : 0)); PUSH32(SEL_CODE); PUSH32(0);
-    if (dos_is_stub(p.off)) dos_stub(c, p.off); else rt_call(c, p.off);
+    if (dos_is_stub(p.off)) dos_stub(c, p.off); else dos_call_far(c, p.sel, p.off);
   }
   vframe = vf.prev; c->landing = landing;
   if ((u32)R[RSP] != sp) { rt_log("dos: the handler of interrupt 0x%x left the stack 0x%x off", v, (u32)R[RSP] - sp); R[RSP] = sp; }
@@ -145,6 +145,8 @@ void dos_poll(Cpu *c) {
     port60 = kq[kq_head++ % sizeof kq];
     dos_call_vector(c, 9);
   }
+  // the Sound Blaster's (sb.c): IRQ 5, until the handler reads 22Eh
+  if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, 0x0D);
 }
 void rt_hlt(Cpu *c) {
   // waits for the next interrupt: the next tick
