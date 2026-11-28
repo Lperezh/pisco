@@ -62,7 +62,7 @@ export async function openPageState({ q, image, app, machine = true, log, reques
     if (machine) button('↺ boot afresh', async () => reload({ fresh: '1' }));
     if (turso) { button('☁ push', async () => { await db.push(); say(`pushed to ${turso}`); }); button('☁ pull', async () => { await db.pull(); await draw(); say(`pulled from ${turso}`); }); }
     const ol = document.createElement('ol');
-    for (const s of list.slice().reverse()) {
+    for (const s of machine ? list.slice().reverse() : []) {   // (an app that is not a machine: the file's snapshots are another's, counted above)
       const li = document.createElement('li'); if (s.id === head) li.className = 'head';
       li.textContent = `${s.created.slice(11, 19)} ${s.id === current ? '▶ ' : ''}from ${s.host}${s.parent ? '' : ' (first)'} · ${s.chunks} chunks`;
       li.title = `${s.id}, pc ${s.pc}: click to go on from it`; li.onclick = () => reload({ at: s.id }); ol.append(li);
