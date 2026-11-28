@@ -1200,7 +1200,11 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
             break;
         }
     }
-    calls.extend(taken.into_iter().filter(|t| !f.insns.contains_key(t)));
+    // an address taken is a function's start even when this function's code runs into it: after a call that does
+    // not return (`call *__stack_chk_fail@GOT` is decoded as going on, into the next function), the next function's
+    // code is decoded as this one's too, and a pointer to it (`lea rax,[rip+f]`, a callback) would find no entry
+    // (libharfbuzz's hb_ot_layout_lookup_collect_glyphs)
+    calls.extend(taken);
     (f, calls, refs)
 }
 

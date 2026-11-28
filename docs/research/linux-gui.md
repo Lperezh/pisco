@@ -237,12 +237,15 @@ on it:
   oldest first, with no notion of what the desktop needs first. A task already past the harmless syscalls (JWM,
   after it has opened the display) cannot be re-executed on qemu-user, so it waits for every library it misses:
   on x86-64 xterm, xeyes and xclock came up at once while JWM waited for its cairo and pixman lifts.
-- **JWM on x86-64 does not come up yet.** After about 16 minutes of lifts it ran, then jumped to a function of
-  libharfbuzz (offset 0xa8660) reached only through a pointer (C++ virtual calls), which the static lift did not
-  find: the runtime's `enter` sends SIGILL for a miss inside a lifted program, and the screen went black (Xorg
-  went with it, or reset). The fix: on such a miss, lift the library again with the address as one more entry
-  (the module's key would take the entries, or a file of the entries met would grow with each miss), and until
-  then sleep and retry as for a library not lifted. twm, which needs no harfbuzz, is the desktop above.
+- **JWM on x86-64 met a function the lifter had not found** (fixed, see below): after about 16 minutes of lifts
+  it ran, then jumped to a function of libharfbuzz (offset 0xa8660) whose address is taken in code
+  (`lea rax,[rip+f]`, a callback), and the runtime's `enter` sent it SIGILL (the screen went black: Xorg went
+  with it, or reset). The function follows `call *__stack_chk_fail@GOT`, a call that does not return, which the
+  lifter decodes as going on: the next function's code became the caller's too, and the lifter dropped an
+  address taken inside the function being decoded. Now every address taken is an entry. Of the 85 cached
+  libraries, 10 had such functions (1 to 43 each: harfbuzz, freetype, glib, gobject, gio, expat, lzma, librsvg,
+  dav1d, glycin). A miss the lifter still makes ends the same way; the next step is to lift the library again
+  with the address as one more entry, the task asleep meanwhile.
 - **A large library's lift is heavy on the host.** A 3.6 MB library (1.2 million instructions) is 16 units of
   5.5 MB of C, each 1.6 GB and 4 to 50 minutes in clang; four at once on 8 GB had one killed, which ended the lift
   after 37 minutes (lift-side.sh now runs no more compiles than 2 GiB slots available).
