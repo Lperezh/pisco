@@ -176,10 +176,10 @@ warm-up run:
 | xterm, `seq 1 20000` scrolled through it | 1.56 to 1.61 s | 1.08 to 1.28 s |
 | `xsetroot` 200 times (a process start and a few requests each) | 3.6 s | 5.3 s |
 
-Lifted, the desktop is 1.3 to 1.5 times faster on what runs in a program (xterm's start and its scroll: xterm, Xlib
-and Xorg drawing text through pixman), and was 1.5 times slower on starting processes (no longer, below). Without an X server the process
-start is closer: `xsetroot` failing to connect, 50 times, 1.2 to 1.4 s on arm64 against 1.6 to 2.3 s lifted;
-`/bin/true` 50 times, 0.43 to 0.51 s against 0.71 to 0.77 s.
+Lifted, the desktop is 1.3 to 1.5 times faster on what runs in a program (xterm's start and its scroll: xterm, Xlib and
+Xorg drawing text through pixman), and was 1.5 times slower on starting processes (no longer, below). Without an X
+server the process start is closer: `xsetroot` failing to connect, 50 times, 1.2 to 1.4 s on arm64 against 1.6 to 2.3 s
+lifted; `/bin/true` 50 times, 0.43 to 0.51 s against 0.71 to 0.77 s.
 
 Measured again later (`starts.sh` in a container with no display, 100 starts a batch, `prof.mjs` profiling the
 kernel's worker meanwhile, a lift compiling on the same machine), the process start is no longer slower lifted:
@@ -259,28 +259,29 @@ on it:
   oldest first, with no notion of what the desktop needs first. A task already past the harmless syscalls (JWM,
   after it has opened the display) cannot be re-executed on qemu-user, so it waits for every library it misses:
   on x86-64 xterm, xeyes and xclock came up at once while JWM waited for its cairo and pixman lifts.
-- **JWM on x86-64 met a function the lifter had not found** (fixed, see below): after about 16 minutes of lifts
-  it ran, then jumped to a function of libharfbuzz (offset 0xa8660) whose address is taken in code
-  (`lea rax,[rip+f]`, a callback), and the runtime's `enter` sent it SIGILL (the screen went black: Xorg went
-  with it, or reset). The function follows `call *__stack_chk_fail@GOT`, a call that does not return, which the
-  lifter decodes as going on: the next function's code became the caller's too, and the lifter dropped an
-  address taken inside the function being decoded. Now every address taken is an entry. Of the 85 cached
-  libraries, 10 had such functions (1 to 43 each: harfbuzz, freetype, glib, gobject, gio, expat, lzma, librsvg,
-  dav1d, glycin). A miss the lifter still makes is lifted again: the runtime's `enter`, at an address in a
-  registered program that is no function and no return address, asks the host with the address as one more
-  entry (wait mode 4); the supervisor keeps it beside the module (`<sha256>.extra`, an entry of every later lift
-  of that image), lifts the image again and replaces the module, and the page registers the new one in the old
-  one's place (the same code at the same addresses). Meanwhile a clean task goes to qemu-user and another sleeps
-  and asks again. Tried with harfbuzz lifted by the old lifter: JWM slept through the lift (21 minutes, on a
-  machine compiling two other libraries) and came up. It caught a second miss on its own a run later: a `switch` case of harfbuzz
-  (`mov eax,ebx; shr eax,8; cmp ebx,0x20ff; ja default; ... jmp rax`), whose table the lifter had not bounded
-  because the compare is on the register the index is computed from, before it. The lifter now follows that too
-  (the steps from the compared register's last write to the compare, a few plain instructions with nothing
-  branching into them): 9 more tables in the 81 cached libraries (harfbuzz 7, freetype and fribidi 1 each), none lost. While a task sleeps through such a lift it may hold the X
-  server grabbed (JWM reparenting a window): the other clients wait with it.
-- **A large library's lift is heavy on the host.** A 3.6 MB library (1.2 million instructions) is 16 units of
-  5.5 MB of C, each 1.6 GB and 4 to 50 minutes in clang; four at once on 8 GB had one killed, which ended the lift
-  after 37 minutes (lift-side.sh now runs no more compiles than the memory available holds, at about 300 bytes per byte of the largest unit's C: clang took 1.6 GB for 5.5 MB, 0.4 GB for 1.7 MB).
+- **JWM on x86-64 met a function the lifter had not found** (fixed, see below): after about 16 minutes of lifts it
+  ran, then jumped to a function of libharfbuzz (offset 0xa8660) whose address is taken in code (`lea rax,[rip+f]`, a
+  callback), and the runtime's `enter` sent it SIGILL (the screen went black: Xorg went with it, or reset). The
+  function follows `call *__stack_chk_fail@GOT`, a call that does not return, which the lifter decodes as going on:
+  the next function's code became the caller's too, and the lifter dropped an address taken inside the function being
+  decoded. Now every address taken is an entry. Of the 85 cached libraries, 10 had such functions (1 to 43 each:
+  harfbuzz, freetype, glib, gobject, gio, expat, lzma, librsvg, dav1d, glycin). A miss the lifter still makes is
+  lifted again: the runtime's `enter`, at an address in a registered program that is no function and no return
+  address, asks the host with the address as one more entry (wait mode 4); the supervisor keeps it beside the module
+  (`<sha256>.extra`, an entry of every later lift of that image), lifts the image again and replaces the module, and
+  the page registers the new one in the old one's place (the same code at the same addresses). Meanwhile a clean task
+  goes to qemu-user and another sleeps and asks again. Tried with harfbuzz lifted by the old lifter: JWM slept through
+  the lift (21 minutes, on a machine compiling two other libraries) and came up. It caught a second miss on its own a
+  run later: a `switch` case of harfbuzz (`mov eax,ebx; shr eax,8; cmp ebx,0x20ff; ja default; ... jmp rax`), whose
+  table the lifter had not bounded because the compare is on the register the index is computed from, before it. The
+  lifter now follows that too (the steps from the compared register's last write to the compare, a few plain
+  instructions with nothing branching into them): 9 more tables in the 81 cached libraries (harfbuzz 7, freetype and
+  fribidi 1 each), none lost. While a task sleeps through such a lift it may hold the X server grabbed (JWM
+  reparenting a window): the other clients wait with it.
+- **A large library's lift is heavy on the host.** A 3.6 MB library (1.2 million instructions) is 16 units of 5.5 MB
+  of C, each 1.6 GB and 4 to 50 minutes in clang; four at once on 8 GB had one killed, which ended the lift after 37
+  minutes (lift-side.sh now runs no more compiles than the memory available holds, at about 300 bytes per byte of the
+  largest unit's C: clang took 1.6 GB for 5.5 MB, 0.4 GB for 1.7 MB).
 - A program loaded with `dlopen` after it has done work waits for its lift (asleep, the others run): lifted Xorg
   waited about a minute for its five modules the first time.
 - PISCO needs the one-CPU kernel; the desktop runs on one CPU.
