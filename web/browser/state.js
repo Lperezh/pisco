@@ -146,7 +146,7 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   // ---- the panel ----
   document.head.append(el('style', { textContent: css }));
   const panel = el('div', { id: 'state', className: q.get('panel') === 'min' ? 'min' : '' }); document.body.append(panel);
-  const button = (label, fn, cls = '', title = '') => el('button', { textContent: label, className: cls, title, onclick: () => fn().catch((e) => say(e.message, 'bad')) });
+  const button = (label, fn, cls = '', title = '') => el('button', { textContent: label, className: cls, title, onclick: (e) => { e.currentTarget.blur(); return fn().catch((err) => say(err.message, 'bad')); } });
   let teleport = null, timeline = null;
   async function draw() {
     const { image: of, list, branches, last } = await describe(afs), size = await sizeOf(), tips = new Map(branches.map((b) => [b.id, b]));

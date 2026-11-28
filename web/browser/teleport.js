@@ -55,7 +55,7 @@ export function startTeleport(s) {
     catch (e) { return el('div', { className: 'dim', textContent: `no QR code (${e.message}: tools/setup-agentfs.sh installs its encoder)` }); } };
   const show = (...kids) => { overlay?.remove(); overlay = el('div', { className: 'pisco-ui tp' }, el('div', { className: 'box' }, ...kids)); document.body.append(overlay); };
   const hide = () => { overlay?.remove(); overlay = null; };
-  const btn = (label, fn, cls = '') => el('button', { textContent: label, className: cls, onclick: () => fn().catch((e) => say(e.message, 'bad')) });
+  const btn = (label, fn, cls = '') => el('button', { textContent: label, className: cls, onclick: (e) => { e.currentTarget.blur(); return fn().catch((err) => say(err.message, 'bad')); } });
   const freeze = () => { if (!away) { away = true; s.stop(); } };
   const leave = (params = {}) => { const u = new URL(location.href); u.searchParams.delete('room'); u.searchParams.delete('fork'); for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v); location.href = u.href; };
   const poll = (fn) => { clearInterval(polling); polling = setInterval(() => fn().catch((e) => say(`teleport: ${e.message}`, 'warn')), POLL); };

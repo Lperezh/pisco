@@ -42,7 +42,7 @@ export function startTimeline({ goTo, forkTab, manifest, say, q }) {
   const unshow = () => { preview?.remove(); preview = null; };
   range.oninput = () => { dragging = true; const s = at(); if (!s) return; describe(s, s.id === current ? '' : '◀ '); if (s.id === current) unshow(); else show(s).catch(() => {}); };
   range.onchange = () => { dragging = false; const s = at(); if (!s || s.id === current) { unshow(); return; } say(`going back to ${when(s.created)} (${s.id})`); goTo(s.id).catch((e) => say(e.message, 'bad')); };
-  fork.onclick = () => { const s = at(); if (s) forkTab(s.id).catch((e) => say(e.message, 'bad')); };
+  fork.onclick = (e) => { e.currentTarget.blur(); const s = at(); if (s) forkTab(s.id).catch((e) => say(e.message, 'bad')); };
   return {
     update(snapshots, branches, cur) {
       list = snapshots; current = cur; window.piscoTimeline = { list, current };   // (for scripts: tools, recordings)
