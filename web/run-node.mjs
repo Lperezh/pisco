@@ -118,9 +118,10 @@ if (isMainThread) {
   // (bounded: it can wait on a reader that never comes, and the file is whole without it: its log is beside it)
   const checkpoint = () => Promise.race([afs.getDatabase().prepare('PRAGMA wal_checkpoint(TRUNCATE)').all().catch((e) => say(`state: ${e.message}`)), new Promise((r) => setTimeout(r, 3000))]);
   const onSnapshot = (s) => { saving = saving.then(() => keep(s)); };
+  let current = restore?.id || null;   // (the snapshot this run went on from, then its own last: the next one's parent)
   const keep = async (s) => {
     try {
-      await saveSnapshot(afs, { ...s, host: `node ${process.version} on ${process.platform}`, image: image ? { digest: image.digest, name: image.config.name } : null }, { log: say });
+      current = await saveSnapshot(afs, { ...s, parent: current, host: `node ${process.version} on ${process.platform}`, image: image ? { digest: image.digest, name: image.config.name } : null }, { log: say });
       if (stateSync) { await stateSync.push(); say(`pushed to ${process.env.SW_STATE_URL}`); }
     } catch (e) { say(`snapshot: ${e.message}`); }
     if (Atomics.load(stopAfter, 0)) { if (process.stdin.isTTY) process.stdin.setRawMode(false); say(`the machine's state is in ${stateFile}: SW_STATE=${stateFile} goes on from it`); await checkpoint(); process.exit(0); }

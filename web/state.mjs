@@ -74,13 +74,15 @@ async function readChunkFiles(afs, dir) {
 }
 const join = (list) => { const n = list.reduce((a, b) => a + b.length, 0), out = new Uint8Array(n); let at = 0; for (const b of list) { out.set(b, at); at += b.length; } return out; };
 
-// a snapshot kept: { pc, pages, chunks, screen, host, image, side, note } -> its id. Only chunks no snapshot holds yet
-// are written; the rest is the manifest. One transaction, so that a snapshot is there whole or not at all
+// a snapshot kept: { pc, pages, chunks, screen, host, image, side, note, parent } -> its id. Its parent is the snapshot
+// the run went on from (or the run's last snapshot), null for a run that booted: the snapshots make a tree. Without
+// `parent`, the file's head. Only chunks no snapshot holds yet are written; the rest is the manifest. One transaction,
+// so that a snapshot is there whole or not at all
 export async function saveSnapshot(afs, s, { log = () => {} } = {}) {
   const t0 = Date.now(), db = afs.getDatabase();
   const image = await readJSON(afs, '/machine/image.json');
   if (image && s.image && image.digest !== s.image.digest) throw new Error(`this state is of image ${image.digest}, not ${s.image.digest}`);
-  const parent = (await afs.kv.get('machine:head')) || null;
+  const parent = 'parent' in s ? s.parent || null : (await afs.kv.get('machine:head')) || null;
   const dir = await chunkDir(afs);
   let known = new Set(); try { known = new Set(await afs.fs.readdir('/machine/chunks')); } catch {}
   const list = [], files = new Map();
@@ -123,5 +125,14 @@ export async function listSnapshots(afs) {
   let names = []; try { names = await afs.fs.readdir('/machine/snapshots'); } catch { return []; }
   const all = await Promise.all(names.filter((n) => n.endsWith('.json')).map((n) => readJSON(afs, `/machine/snapshots/${n}`)));
   return all.filter(Boolean).map(({ chunks, screen, ...m }) => ({ ...m, chunks: chunks.length })).sort((a, b) => a.created.localeCompare(b.created));
+}
+// the snapshots as a tree, by their parents, as rows [snapshot, depth]: oldest first; each boot's first snapshot at
+// depth 0, the newest child of a snapshot below it at its depth, older branches indented one more
+export function snapshotTree(list) {
+  const ids = new Set(list.map((s) => s.id)), kids = new Map(), rows = [];
+  for (const s of list) { const p = ids.has(s.parent) ? s.parent : null; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(s); }
+  const walk = (s, depth) => { rows.push([s, depth]); const k = kids.get(s.id) || []; k.forEach((c, i) => walk(c, depth + (i < k.length - 1 ? 1 : 0))); };
+  for (const r of kids.get(null) || []) walk(r, 0);
+  return rows;
 }
 export { exists };
