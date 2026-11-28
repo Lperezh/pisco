@@ -244,6 +244,11 @@ on it:
   later lift turns a crash into a wait, and a shared cache turns that wait into one person's, once. The same holds
   for the ABI between two kernels' views of a task: the red zone was a contract (x86-64's) the arm64 kernel did
   not know, and nothing but a signal at the wrong instruction showed it.
+- **Next for the first tier: an interpreter, not only qemu-user.** qemu-user can take a program only at its exec;
+  a task already running (JWM with a display open, Xorg loading a module) that meets code not lifted can only
+  sleep, and a sleeping X client can stall the display (a server grab). An x86-64 interpreter in the runtime, on
+  the same `Cpu`, memory and helpers the lifted code uses (`rt/cpu.h`), would run that code at once, slowly, in the
+  task itself, while the lift goes on; the lifter's instruction semantics are the interpreter's, one `case` each.
 - **Defer KVM, FEX and Box64, libkrun, native relinking** for the browser: none runs there. They belong to a native
   host, which [hosts.md](../hosts.md) already weighs.
 
