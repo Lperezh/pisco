@@ -294,6 +294,8 @@ if (isMainThread) {
     fs.writeSync(2, String(e.stack || e) + "\n");   // (synchronously: a worker's console is flushed by the main thread, maybe too late)
     const at = instance.exports.rt_last_pc; // lifted with --trace-pc: the guest block last entered
     if (at) { const pc = new Uint32Array(memory.buffer, Number(at.value), 1)[0]; fs.writeSync(2, `pisco: the last guest block entered: 0x${pc.toString(16)}\n`); }
+    const ring = instance.exports.rt_pc_ring; // and the 24 before it
+    if (at && ring) { const r = new Uint32Array(memory.buffer, Number(ring.value), 257), n = r[256]; fs.writeSync(2, `pisco: blocks before: ${Array.from({ length: 24 }, (_, k) => r[(n - 24 + k) & 255].toString(16)).join(' ')}\n`); }
     exit(123);
   }
 }

@@ -41,6 +41,8 @@ typedef struct Cpu {
   u64 resume;     // a Linux app: the return address the function entered next goes on from (0: its entry)
   V yh[16];       // AVX: the high 128 bits of ymm0..15 (rt/avx.h)
   u64 mm[8];      // MMX's registers, apart from the x87 ones (the lifter's mmx())
+  u64 sb[6];      // a DOS app (rt/dos/): the base of each segment register's selector (ES CS SS DS FS GS; 0 for a flat one)
+  u16 sel[6];     // and the selectors
 } Cpu;
 // A lifted function with landing pads registers one while it runs. `jb` is a jmp_buf in its frame.
 typedef struct Landing { void *jb; u64 entry_rsp; u64 resume; struct Landing *prev; } Landing;
@@ -195,6 +197,23 @@ typedef struct ProgramDef {
 } ProgramDef;
 #endif
 
+#ifdef GUEST_DOS
+// ---- a DOS app (rt/dos/): what a protected-mode program asks of DOS, the BIOS, its DOS extender and the hardware ----
+void rt_int(struct Cpu *c, u32 n, Flags *f);          // `int n`: CF (and ZF) come back in the function's flags
+u32 rt_in(struct Cpu *c, u16 port, unsigned size);
+void rt_out(struct Cpu *c, u16 port, unsigned size, u32 v);
+void rt_cli(struct Cpu *c); void rt_sti(struct Cpu *c); void rt_hlt(struct Cpu *c);
+void rt_wseg(struct Cpu *c, unsigned seg, u16 sel); u16 rt_rseg(struct Cpu *c, unsigned seg);
+// interrupts (the timer's, the keyboard's) are taken on jumps back, every so many (rt/dos/irq.c)
+extern int dos_budget;
+void dos_poll(struct Cpu *c);
+void dos_ret_int(Cpu *c, u32 stub); void dos_iret(Cpu *c); int dos_is_stub(u32 a); void dos_stub(Cpu *c, u32 a);
+// a `ret` to an `int n; ret` stub (Watcom's int386x pushes the address of one and returns to it): the interrupt, then the
+// stub's own return (to where the lifted caller goes on)
+static inline void dos_ret(Cpu *c, u32 t) { if (__builtin_expect(t < 0xFFFFFFF0u && M8(t) == 0xCD && M8(t + 2) == 0xC3, 0)) dos_ret_int(c, t); }
+#define DOS_POLL() do { if (__builtin_expect(--dos_budget < 0, 0)) dos_poll(c); } while (0)
+#endif
+
 static inline u8 parity(u64 v) { return !__builtin_parity((u8)v); }
 
 #define ARITH(N, U, S, MSB) \
@@ -278,6 +297,16 @@ static inline u8 fpred(u8 p, double a, double b) { switch (p & 7) { case 0: retu
 #define ATOM16(a) ((u16 *)GP(a))
 #define ATOM32(a) ((u32 *)GP(a))
 #define ATOM64(a) ((u64 *)GP(a))
+#endif
+#ifdef GUEST_DOS
+// a DOS program has one thread, and its `xchg` with memory may be unaligned (a wasm atomic may not): plain accesses
+#define __atomic_exchange_n(p, v, o) ({ __typeof__(p) p_ = (p); __typeof__(*p_) o_ = *p_; *p_ = (v); o_; })
+#define __atomic_fetch_add(p, v, o) ({ __typeof__(p) p_ = (p); __typeof__(*p_) o_ = *p_; *p_ = o_ + (v); o_; })
+#define __atomic_fetch_sub(p, v, o) ({ __typeof__(p) p_ = (p); __typeof__(*p_) o_ = *p_; *p_ = o_ - (v); o_; })
+#define __atomic_fetch_and(p, v, o) ({ __typeof__(p) p_ = (p); __typeof__(*p_) o_ = *p_; *p_ = o_ & (v); o_; })
+#define __atomic_fetch_or(p, v, o) ({ __typeof__(p) p_ = (p); __typeof__(*p_) o_ = *p_; *p_ = o_ | (v); o_; })
+#define __atomic_fetch_xor(p, v, o) ({ __typeof__(p) p_ = (p); __typeof__(*p_) o_ = *p_; *p_ = o_ ^ (v); o_; })
+#define __atomic_compare_exchange_n(p, e, d, w, s, f_) ({ __typeof__(p) p_ = (p); __typeof__(e) e_ = (e); int r_ = *p_ == *e_; if (r_) *p_ = (d); else *e_ = *p_; r_; })
 #endif
 u64 rt_random64(void);
 
@@ -453,6 +482,24 @@ static inline void rep_stos(Cpu *c, u8 df, u32 size) {
   }
   R[RCX] = 0; R[RDI] = di;
 }
+#ifdef GUEST_DOS
+// a DOS app's `rep movs` and `rep stos`: ES:EDI and the source's segment (their bases are 0 in a flat program)
+static inline void dos_rep_movs(Cpu *c, u8 df, u32 size, u64 src_base) {
+  u64 eb = c->sb[0];
+  if (!eb && !src_base) { rep_movs(c, df, size); return; }
+  u32 n = (u32)R[RCX], di = (u32)R[RDI], si = (u32)R[RSI]; s32 d = df ? -(s32)size : (s32)size;
+  for (u32 k = 0; k < n; k++) { u32 a = (u32)(di + eb), b = (u32)(si + src_base);
+    if (size == 1) M8(a) = M8(b); else if (size == 2) M16(a) = M16(b); else M32(a) = M32(b); di += d; si += d; }
+  R[RCX] = 0; R[RDI] = di; R[RSI] = si;
+}
+static inline void dos_rep_stos(Cpu *c, u8 df, u32 size) {
+  u64 eb = c->sb[0];
+  if (!eb) { rep_stos(c, df, size); return; }
+  u32 n = (u32)R[RCX], di = (u32)R[RDI]; s32 d = df ? -(s32)size : (s32)size;
+  for (u32 k = 0; k < n; k++) { u32 a = (u32)(di + eb); if (size == 1) M8(a) = (u8)R[0]; else if (size == 2) M16(a) = (u16)R[0]; else M32(a) = (u32)R[0]; di += d; }
+  R[RCX] = 0; R[RDI] = di;
+}
+#endif
 double sin(double); double cos(double); double tan(double); double atan2(double, double);
 double fmod(double, double); double remainder(double, double); double frexp(double, int *);
 // precision control: with PC = 00 (24 bits; Direct3D 9 selects it) add, sub, mul, div and sqrt round to float;

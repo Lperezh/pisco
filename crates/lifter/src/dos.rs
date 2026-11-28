@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! A DOS app: a 32-bit protected-mode program in the Linear Executable format (LE) behind a DOS extender's stub
+//! (DOS/4GW, CauseWay, DOS/32A: an MZ program whose header's offset 0x3C points at the LE header), as Watcom C/C++
+//! linked them in the 1990s. The extender itself is not run: the runtime (rt/dos/) is the extender and DOS. The
+//! objects (code, data, stack) are the sections; they are moved up by `DOS_SHIFT` so that the first megabyte (the
+//! interrupt table, the BIOS's data, conventional memory, the VGA's frame buffer at 0xA0000) is the guest's, as a
+//! flat-model extender maps it. The fixups (LE's relocations) are applied here: the file holds 0 where they go, so
+//! the image keeps every value (`dos_fixups`) and the runtime writes them.
+//! The format is IBM's (the "LX - Linear eXecutable Module Format Description"), whose LE subset Watcom documents.
+use super::*;
+
+/// Where the objects go: their link addresses plus this (Watcom links the first at 0x10000).
+pub const DOS_SHIFT: u64 = 0x10_0000;
+/// The selectors the runtime's DOS extender gives a flat program (rt/dos/dos.h says the same).
+pub const SEL_CODE: u64 = 0x08;
+pub const SEL_DATA: u64 = 0x10;
+
+pub fn is_le(data: &[u8]) -> bool {
+    if data.len() < 0x40 || !data.starts_with(b"MZ") { return false; }
+    let o = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
+    data.get(o..o + 4).is_some_and(|s| s == b"LE\0\0")
+}
+
+impl Image {
+    pub fn from_le(data: &[u8]) -> Result<Image, String> {
+        DOS.with(|d| d.set(true)); // (what `odd` takes for code here)
+        let o = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
+        let u8at = |p: usize| -> Result<u8, String> { data.get(p).copied().ok_or_else(|| "the file ends early".to_string()) };
+        let u16at = |p: usize| -> Result<u16, String> { data.get(p..p + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or_else(|| "the file ends early".to_string()) };
+        let u32at = |p: usize| -> Result<u32, String> { data.get(p..p + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).ok_or_else(|| "the file ends early".to_string()) };
+        let h = |off: usize| u32at(o + off).map(|v| v as usize);
+        if u16at(o + 8)? < 2 { return Err("an LE program for a 286".into()); }
+        let (npages, eip_obj, eip, esp_obj, esp, page_size, last_page) = (h(0x14)?, h(0x18)?, h(0x1C)?, h(0x20)?, h(0x24)?, h(0x28)?, h(0x2C)?);
+        let (obj_tab, nobj, page_tab, fix_pages, fix_recs, data_pages) = (o + h(0x40)?, h(0x44)?, o + h(0x48)?, o + h(0x68)?, o + h(0x6C)?, h(0x80)?);
+        if h(0x74)? != 0 { return Err("an LE program that imports from other modules".into()); }
+        // objects: (link address, virtual size, flags, first page index (1-based), pages)
+        let mut objs = Vec::new();
+        for k in 0..nobj {
+            let p = obj_tab + 24 * k;
+            objs.push((u32at(p + 4)? as u64, u32at(p)? as u64, u32at(p + 8)?, u32at(p + 12)? as usize, u32at(p + 16)? as usize));
+        }
+        // a page's place in the file (LE: the page table's entries number the pages in the file, from 1)
+        let page_file = |idx: usize| -> Result<(usize, usize), String> {
+            let e = page_tab + 4 * (idx - 1);
+            let num = (usize::from(u8at(e)?) << 16) | (usize::from(u8at(e + 1)?) << 8) | usize::from(u8at(e + 2)?);
+            if u8at(e + 3)? != 0 { return Err(format!("page {idx} is not a plain page (flags {:x})", u8at(e + 3)?)); }
+            let len = if num == npages { last_page } else { page_size };
+            Ok((data_pages + (num - 1) * page_size, len))
+        };
+        let (mut sections, mut raw, mut text) = (Vec::new(), Vec::new(), Vec::new());
+        // page index -> (object, offset of the page in the object)
+        let mut page_obj = BTreeMap::new();
+        for (k, &(va, vsize, fl, first, n)) in objs.iter().enumerate() {
+            let mut bytes = Vec::new();
+            let mut file_start = None;
+            for p in 0..n {
+                let (off, len) = page_file(first + p)?;
+                if let Some(s) = file_start { if s + bytes.len() != off { return Err(format!("object {} is not contiguous in the file", k + 1)); } } else { file_start = Some(off); }
+                bytes.resize(p * page_size, 0);
+                bytes.extend_from_slice(data.get(off..off + len).ok_or("a page reaches past the end of the file")?);
+                page_obj.insert(first + p, (k, p * page_size));
+            }
+            bytes.truncate(vsize as usize);
+            sections.push((va + DOS_SHIFT, bytes, vsize.max(1)));
+            raw.push(file_start.unwrap_or(0) as u64);
+            if fl & 4 != 0 { text.push((va + DOS_SHIFT, va + DOS_SHIFT + vsize)); }
+        }
+        let obj_va = |n: usize| -> Result<u64, String> { objs.get(n.wrapping_sub(1)).map(|o| o.0 + DOS_SHIFT).ok_or_else(|| format!("a fixup to object {n}, which is not there")) };
+        // the fixups, page by page
+        let mut fixups: Vec<(u64, u64, u8)> = Vec::new();
+        // calls and jumps from code into an object that is not marked executable: assembler modules Watcom links into
+        // a data object (Daggerfall's timer and keyboard handlers) are code all the same
+        let mut code_in_data: Vec<u64> = Vec::new();
+        let mut relative: BTreeSet<u64> = BTreeSet::new();
+        let mut offsets_in_data: Vec<u64> = Vec::new();
+        for page in 1..=npages {
+            let (start, end) = (u32at(fix_pages + 4 * (page - 1))? as usize, u32at(fix_pages + 4 * page)? as usize);
+            let Some(&(k, page_off)) = page_obj.get(&page) else { continue };
+            let page_va = objs[k].0 + DOS_SHIFT + page_off as u64;
+            let mut p = fix_recs + start;
+            while p < fix_recs + end {
+                let (src, fl) = (u8at(p)?, u8at(p + 1)?);
+                p += 2;
+                let list = src & 0x10 != 0;
+                if src & 0x20 != 0 { return Err("a 16:16 alias fixup".into()); }
+                let (count, mut offs) = if list { let n = u8at(p)? as usize; p += 1; (n, Vec::new()) } else { let s = u16at(p)? as i16; p += 2; (1, vec![s]) };
+                if fl & 3 != 0 { return Err(format!("a fixup to an import or an entry (flags {fl:x})")); }
+                let obj = if fl & 0x40 != 0 { let v = u16at(p)? as usize; p += 2; v } else { let v = u8at(p)? as usize; p += 1; v };
+                let kind = src & 0xF;
+                let target_off = if kind == 2 { 0 } else if fl & 0x10 != 0 { let v = u32at(p)? as u64; p += 4; v } else { let v = u16at(p)? as u64; p += 2; v };
+                if fl & 4 != 0 { return Err("an additive fixup".into()); }
+                if list { for _ in 0..count { offs.push(u16at(p)? as i16); p += 2; } }
+                let target = obj_va(obj)? + target_off;
+                let sel = if objs[obj - 1].2 & 4 != 0 { SEL_CODE } else { SEL_DATA };
+                for s in offs {
+                    let at = (page_va as i64 + i64::from(s)) as u64;
+                    match kind {
+                        7 => { fixups.push((at, target & 0xFFFF_FFFF, 4)); if objs[obj - 1].2 & 4 == 0 { offsets_in_data.push(target); } }
+                        8 => {
+                            fixups.push((at, target.wrapping_sub(at + 4) & 0xFFFF_FFFF, 4));
+                            relative.insert(at);
+                            if objs[k].2 & 4 != 0 && objs[obj - 1].2 & 4 == 0 { code_in_data.push(target); }
+                        }
+                        2 => fixups.push((at, sel, 2)),
+                        5 => fixups.push((at, target & 0xFFFF, 2)),
+                        6 => { fixups.push((at, target & 0xFFFF_FFFF, 4)); fixups.push((at + 4, sel, 2)); }
+                        t => return Err(format!("fixup type {t} not supported")),
+                    }
+                }
+            }
+        }
+        // a fixup across a page boundary is listed for both pages: once is enough
+        fixups.sort();
+        fixups.dedup();
+        let base = sections.iter().map(|s| s.0).min().ok_or("no objects")?;
+        let size = ((sections.iter().map(|s| s.0 + s.2).max().unwrap() + 0xFFFF) & !0xFFFF) - base;
+        let entry = obj_va(eip_obj)? + eip as u64;
+        let mut img = Image { bits: 32, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
+            dirs: Vec::new(), stack_reserve: 1 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(),
+            ps5: false, machine: false, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new(), dos: true, dos_fixups: Vec::new(), dos_stack: obj_va(esp_obj)? + esp as u64 };
+        for &(at, v, w) in &fixups {
+            if let Some((a, d, _)) = img.sections.iter_mut().find(|(a, d, _)| at >= *a && at + u64::from(w) <= *a + d.len() as u64) {
+                let o = (at - *a) as usize;
+                d[o..o + w as usize].copy_from_slice(&v.to_le_bytes()[..w as usize]);
+            }
+            if w == 4 && v != 0 && !relative.contains(&at) && (v as u64) >= base && (v as u64) < base + size { img.relocs.push(at); }
+        }
+        img.dos_fixups = fixups;
+        // and the handlers such a module installs (`mov edx,offset handler` for int 21h 25h) or keeps in a table: an
+        // offset into a data object right after the padding TASM aligns code with (`xchg ebx,ebx`, `nop`) or after a
+        // return, if what is there decodes as code up to a return
+        let mut code_in_data = code_in_data;
+        offsets_in_data.sort(); offsets_in_data.dedup();
+        for &t in &offsets_in_data {
+            let Some(sec) = img.sections.iter().find(|(a, d, _)| t >= *a + 2 && t < *a + d.len() as u64) else { continue };
+            let o = (t - sec.0) as usize;
+            let padded = (sec.1[o - 2] == 0x87 && sec.1[o - 1] == 0xDB) || matches!(sec.1[o - 1], 0x90 | 0xC3 | 0xCF | 0xCB);
+            if padded && decodes_to_return(&sec.1[o..], t) { code_in_data.push(t); }
+        }
+        img.code_in_data(&code_in_data);
+        Ok(img)
+    }
+
+    /// The code reached from `starts` (in a data object): followed through its branches and calls, and what it spans
+    /// made code (`text`), the starts entry points.
+    fn code_in_data(&mut self, starts: &[u64]) {
+        use iced_x86::{Decoder, DecoderOptions, FlowControl};
+        let mut seen: BTreeMap<u64, u64> = BTreeMap::new(); // instruction -> its end
+        let mut work: Vec<u64> = starts.to_vec();
+        while let Some(mut ip) = work.pop() {
+            let Some(sec) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
+            let (a, d) = (sec.0, sec.1.clone());
+            loop {
+                if seen.contains_key(&ip) || ip < a || ip >= a + d.len() as u64 { break; }
+                let mut dec = Decoder::with_ip(32, &d[(ip - a) as usize..], ip, DecoderOptions::NONE);
+                let i = dec.decode();
+                if i.is_invalid() { break; }
+                seen.insert(ip, i.next_ip());
+                match i.flow_control() {
+                    FlowControl::Next | FlowControl::Interrupt => {}
+                    FlowControl::ConditionalBranch | FlowControl::Call => { if matches!(i.op0_kind(), iced_x86::OpKind::NearBranch32 | iced_x86::OpKind::NearBranch16) { work.push(i.near_branch_target()); } }
+                    FlowControl::UnconditionalBranch => { if i.is_jmp_short_or_near() { work.push(i.near_branch_target()); } break; }
+                    _ => break,
+                }
+                ip = i.next_ip();
+            }
+        }
+        // the spans, joined across small gaps (alignment between routines)
+        let mut spans: Vec<(u64, u64)> = Vec::new();
+        for (&s, &e) in &seen {
+            match spans.last_mut() { Some(l) if s <= l.1 + 16 => l.1 = l.1.max(e), _ => spans.push((s, e)) }
+        }
+        let n: u64 = spans.iter().map(|(s, e)| e - s).sum();
+        if !spans.is_empty() { eprintln!("code in data objects: {} entries, {} bytes in {} spans", starts.len(), n, spans.len()); }
+        self.text.extend(spans);
+        self.seeds.extend(starts.iter().copied());
+        self.seeds.sort();
+        self.seeds.dedup();
+    }
+}
+
+/// Straight-line code from `ip` that reaches a return or a jump within 64 instructions, none of them invalid or one
+/// only data decodes to.
+fn decodes_to_return(bytes: &[u8], ip: u64) -> bool {
+    use iced_x86::{Decoder, DecoderOptions, FlowControl};
+    let mut dec = Decoder::with_ip(32, bytes, ip, DecoderOptions::NONE);
+    for _ in 0..64 {
+        if !dec.can_decode() { return false; }
+        let i = dec.decode();
+        if i.is_invalid() || odd(&i) { return false; }
+        match i.flow_control() {
+            FlowControl::Return | FlowControl::UnconditionalBranch | FlowControl::IndirectBranch => return true,
+            _ => {}
+        }
+    }
+    false
+}

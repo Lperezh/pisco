@@ -49,12 +49,17 @@ void rt_dispatch(Cpu *c, u64 t) {
 
 volatile u32 rt_last_pc;
 // --trace-pc: the last 256 blocks entered, and SW_BREAK=<hex address>: when that block is entered, the registers,
-// the top of the stack and the blocks before it are logged (the run goes on)
-static u32 pc_ring[256], pc_at; static s64 break_at = -2;
+// the top of the stack and the blocks before it are logged (the run goes on); SW_BREAK_SKIP=<n>: from its n+1th time
+volatile u32 rt_pc_ring[257];   // (the host reads it after a trap: [256] is where the next one goes)
+#define pc_ring rt_pc_ring
+#define pc_at rt_pc_ring[256]
+static s64 break_at = -2;
 void rt_pc(Cpu *c, u32 pc) {
   rt_last_pc = pc; pc_ring[pc_at++ & 255] = pc;
   if (break_at == -2) { const char *e = getenv("SW_BREAK"); break_at = e ? (s64)strtoull(e, 0, 16) : -1; }
   if ((s64)pc != break_at) return;
+  static s64 skip = -1; if (skip < 0) { const char *e = getenv("SW_BREAK_SKIP"); skip = e ? strtoll(e, 0, 10) : 0; }   // (the first N times: not logged)
+  if (skip > 0) { skip--; return; }
   rt_log("break at 0x%x: eax %08x ecx %08x edx %08x ebx %08x esp %08x ebp %08x esi %08x edi %08x", pc, (u32)R[0], (u32)R[1], (u32)R[2], (u32)R[3], (u32)R[4], (u32)R[5], (u32)R[6], (u32)R[7]);
   char line[200]; int n = 0;
   for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[4] + 4 * i));
