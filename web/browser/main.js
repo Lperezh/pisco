@@ -317,7 +317,17 @@ if (missing.length) { status.textContent = missing.join('; '); explain(missing);
 else {
   // the image is fetched and compiled while the GPU starts (a software GPU takes seconds to)
   const t0 = performance.now(); let t1 = 0;
-  const imageP = q.get('image') ? fetchImage(new URL(q.get('image'), location.href).href, { compile: true }).then((im) => { t1 = performance.now(); return im; }, (e) => { log(`image: ${e.message}`); return null; }) : null;
+  const imageP = q.get('image') ? fetchImage(new URL(q.get('image'), location.href).href, { compile: 'later' }).then(async (im) => { im.module.then(() => { t1 = performance.now(); }, () => {}); return im; }, (e) => { log(`image: ${e.message}`); return null; }) : null;
+  // a machine's state (web/browser/state.js), opened and its snapshot read while the module compiles and the GPU
+  // starts: a snapshot to go on from, in the AgentFS file the page keeps in OPFS (&state=0: none)
+  const stateP = (imageP || Promise.resolve(null)).then(async (image) => {
+    if (!image || image.config.os !== 'microvm' || q.get('state') === '0') return null;
+    try {
+      stateUI = await openPageState({ q, image, log: (s) => console.log(s), request: requestSnapshot, full: () => Atomics.store(snapFull, 0, 1), restoreAt: (id) => restoreAt(id),
+        stop: () => { for (const w of workers) w.terminate(); status.textContent = 'stopped: the machine went on elsewhere'; } });
+      return await stateUI.restore();
+    } catch (e) { log(`state: ${e.message} (no snapshots in this run)`); stateUI = null; return null; }
+  });
   // the GPU first: what it can do is known before the app asks
   try {
     const adapter = navigator.gpu && await navigator.gpu.requestAdapter();
@@ -331,7 +341,8 @@ else {
   // an app image: its module, its drive (the file layers, served below <image>/c/) and its settings (exe, registry)
   const image = await imageP;
   if (q.get('image') && !image) { console.log('pisco exit 125'); throw new Error('no image'); }
-  const module = image ? image.module : await WebAssembly.compile(await (await fetch(q.get('wasm'))).arrayBuffer());
+  const module = image ? await image.module.catch((e) => { log(`image: ${e.message}`); console.log('pisco exit 125'); throw e; }) : await WebAssembly.compile(await (await fetch(q.get('wasm'))).arrayBuffer());
+  if (image) image.module = module;
   console.log(`module: fetched and compiled in ${Math.round((t1 || performance.now()) - t0)} ms (from ${Math.round(t0)} ms after the page started; the GPU ready at ${Math.round(performance.now())} ms)`);
   if (image) { drive = image.drive; folder = image.settings.folder; dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/'; console.log(`image: ${image.settings.name} (manifest ${image.digest})`); }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
@@ -359,15 +370,9 @@ else {
   // a machine's programs in modules of their own (rt/microvm-x64): fetched here, loaded by the worker (web/side.mjs)
   const side = image?.config.side ? await Promise.all(Object.entries(image.config.side).map(async ([n, d]) => [n, await (await fetch(image.url + blobPath(d))).arrayBuffer()])) : [];
   // a machine's state: a snapshot to go on from, in the AgentFS file the page keeps in OPFS (&state=0: none)
-  let restore = null;
-  if (image && WebAssembly.Module.exports(module).some((e) => e.name === 'rt_snapshot_word') && q.get('state') !== '0') {
-    try {
-      stateUI = await openPageState({ q, image, log: (s) => console.log(s), request: requestSnapshot, full: () => Atomics.store(snapFull, 0, 1), restoreAt: (id) => restoreAt(id),
-        stop: () => { for (const w of workers) w.terminate(); status.textContent = 'stopped: the machine went on elsewhere'; } });
-      restore = await stateUI.restore();
-      if (restore) { screen = restore.screen || ''; print(screen); status.textContent = `going on from snapshot ${restore.id} (taken by ${restore.from})`; }
-    } catch (e) { log(`state: ${e.message} (no snapshots in this run)`); stateUI = null; }
-  }
+  let restore = await stateP;
+  if (stateUI && !WebAssembly.Module.exports(module).some((e) => e.name === 'rt_snapshot_word')) { log('state: this module takes no snapshots'); restore = null; }
+  if (restore) { screen = restore.screen || ''; print(screen); status.textContent = `going on from snapshot ${restore.id} (taken by ${restore.from})`; }
   // the memory: a machine's as large as its RAM (SW_MEMORY, MiB; 256 by default) and the runtime's own heap, or a
   // snapshot's; other apps up to 4 GiB. A phone may refuse a large maximum: the largest it gives, down to what is needed
   const need = machine ? Math.max(((+env.SW_MEMORY || 256) + 256) * 16, restore?.pages || 0) : 1024;
@@ -375,7 +380,7 @@ else {
   memory = made.memory;
   console.log(`memory: shared, up to ${made.maximum >> 4} MiB${made.refused.length ? ` (refused: ${made.refused.join('; ')})` : ''}`);
   boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side };
-  for (let i = 0; i < POOL; i++) startPooled(i);
+  if (!machine) for (let i = 0; i < POOL; i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, fetch(image.url + blobPath(digest)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
   const startProcess = (data) => {
@@ -384,7 +389,7 @@ else {
     w.onmessage = async (e) => {
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       if (data.pid === 1 && data.mode === 'start' && w !== machineWorker) return;   // (a machine gone back from)
-      if (m.restored !== undefined) { const ms = performance.now() - goingTo; console.log(`state: snapshot ${m.restored} goes on, ${ms.toFixed(0)} ms after it was asked for`); window.piscoRestored?.(m.restored, ms); }
+      if (m.restored !== undefined) { const ms = performance.now() - goingTo; console.log(`state: snapshot ${m.restored} goes on: its memory put back in ${m.put.toFixed(0)} ms, the machine started ${(m.at - performance.timeOrigin).toFixed(0)} ms after the page opened${goingTo ? `, ${ms.toFixed(0)} ms after it was asked for` : ''}`); window.piscoRestored?.(m.restored, ms); }
       if (m.snapshotWord !== undefined) snapWord = m.snapshotWord;
       if (m.snapshot && stateUI) { const auto = snapBy === 'auto'; snapBy = null; stateUI.save({ ...m.snapshot, screen, auto }).catch((err) => log(`state: ${err.message}`)); }
       if (m.fork) startProcess({ ...boot, module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
@@ -398,6 +403,7 @@ else {
     w.postMessage(data);
   };
   startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 }, restore, snapshots: !!stateUI, snapFull });
+  if (machine) for (let i = 0; i < POOL; i++) startPooled(i);   // (a machine's first worker before the threads' pool: its start does not wait for 32 workers' to)
   // going on from another snapshot in this page, without a reload: the machine's worker ended, a new one on a new
   // memory, the same compiled module, the snapshot's chunks (the recent ones from memory: web/state.mjs ChunkCache).
   // window.pisco.restoreAt(id), or a message { restoreAt: id } to this window, or a click in the panel

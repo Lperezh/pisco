@@ -69,10 +69,17 @@ export function snapshotter(memory, exports, { chunk = CHUNK } = {}) {
     },
   };
 }
-// a snapshot's memory into a new instance's (it grows to the snapshot's size; what the snapshot does not hold is zeros)
-export function restoreMemory(memory, pages, chunks, chunk = CHUNK_S0) {
-  const have = memory.buffer.byteLength / 65536; if (pages > have) memory.grow(pages - have);
-  const u8 = new Uint8Array(memory.buffer); u8.fill(0, 0, have * 65536);   // (what it grew by is zeros already)
+// a snapshot's memory into a new instance's (it grows to the snapshot's size; what the snapshot does not hold is zeros).
+// What the instance has written before (its data, its programs' modules) is zeroed where the snapshot has nothing:
+// with the runtime's plan (exports.rt_snapshot_plan), only the chunks that are not zeros, so that the pages of a fresh
+// memory nobody has touched are not touched now (a fill of all of it costs as much as the snapshot's own chunks)
+export function restoreMemory(memory, pages, chunks, chunk = CHUNK_S0, exports = null) {
+  const at = exports?.rt_snapshot_plan && chunk >= 4096 && chunk <= 65536 ? exports.rt_snapshot_plan(chunk, 1) : 0;   // (it may grow the memory)
+  const have = memory.buffer.byteLength / 65536, n = have * 65536 / chunk, map = at ? new Uint8Array(memory.buffer, at, n).slice() : null;
+  if (pages > have) memory.grow(pages - have);
+  const u8 = new Uint8Array(memory.buffer);
+  if (map) { const held = new Uint8Array(n); for (const [i] of chunks) if (i < n) held[i] = 1; for (let i = 0; i < n; i++) if (map[i] === 2 && !held[i]) u8.fill(0, i * chunk, (i + 1) * chunk); }
+  else u8.fill(0, 0, have * 65536);   // (what it grew by is zeros already)
   for (const [index, data] of chunks) u8.set(data, index * chunk);
 }
 
@@ -255,6 +262,17 @@ export async function saveSnapshot(afs, s, { log = () => {}, device = 'local', b
   list.sort((x, y) => x[0] - y[0]);
   const zipped = await eachOf([...files], async ([h, data]) => [h, await gzip(data)]);
   const fresh = zipped.length, freshBytes = zipped.reduce((n, [, z]) => n + z.length, 0), t1 = Date.now();
+  // (many new chunks, a snapshot's first: written first in transactions of their own, of 256 KiB each, so that no one
+  // commit holds the page for seconds (Turso's wasm build runs on its main thread). Should the snapshot not be kept,
+  // they are chunks no snapshot holds: the next pruneSnapshots deletes them)
+  if (freshBytes > 512 << 10) {
+    for (let i = 0; i < zipped.length;) {
+      let n = 0, j = i; while (j < zipped.length && n < 256 << 10) n += zipped[j++][1].length;
+      await db.exec('BEGIN');
+      try { await (await writer(afs)).files('/machine/chunks', zipped.slice(i, j)); await db.exec('COMMIT'); } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
+      i = j; await new Promise((r) => setTimeout(r, 0));
+    }
+  }
   await db.exec('BEGIN');
   try {
     const w = await writer(afs);
@@ -270,7 +288,7 @@ export async function saveSnapshot(afs, s, { log = () => {}, device = 'local', b
     await w.record('snapshot', Math.floor(t0 / 1000), tick(), { host: s.host, device, parent, auto: !!s.auto }, { id, chunks: list.length, copied: s.chunks.length, new: fresh, bytes: freshBytes });
     await db.exec('COMMIT');
     seen(afs).set(id, m); if (s.seq !== undefined) bases.set(s.seq, id);
-    log(`snapshot ${id}${s.auto ? ' (autosave)' : ''}: ${list.length} chunks of ${chunk >> 10} KiB, ${s.chunks.length} copied (${fresh} new, ${(freshBytes / 1024).toFixed(0)} KiB gzipped); read ${tk - t0} ms, hashed ${th - tk} ms, zipped ${t1 - th} ms, written ${Date.now() - t1} ms`);
+    log(`snapshot ${id}${s.auto ? ' (autosave)' : ''}: ${list.length} chunks of ${chunk >> 10} KiB, ${s.chunks.length} copied (${fresh} new, ${(freshBytes / 1024).toFixed(0)} KiB gzipped); ${s.ms !== undefined ? `the machine waited ${s.ms.toFixed(1)} ms; ` : ''}read ${tk - t0} ms, hashed ${th - tk} ms, zipped ${t1 - th} ms, written ${Date.now() - t1} ms`);
     return id;
   } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
 }

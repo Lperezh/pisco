@@ -435,7 +435,7 @@ if (isMainThread) {
       if (restore) {
         // a snapshot goes on: its programs' modules loaded as they were (the same table slots and memory), then its memory
         if (restore.side.join() !== sideNames.join()) throw new Error(`the snapshot's programs (${restore.side}) are not this run's (${sideNames})`);
-        restoreMemory(memory, restore.pages, restore.chunks, restore.chunk); restore.chunks = null; snap.restored(restore.chunk);
+        restoreMemory(memory, restore.pages, restore.chunks, restore.chunk, instance.exports); restore.chunks = null; snap.restored(restore.chunk);
         if (restore.screen) fs.writeSync(1, Buffer.from(restore.screen.slice(-4096)));
         await WebAssembly.promising(instance.exports.rt_restore)(BigInt(restore.pc)); exit(0);
       }

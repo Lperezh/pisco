@@ -71,7 +71,7 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   const device = localStorage.getItem('pisco-device') || `page-${[...crypto.getRandomValues(new Uint8Array(3))].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
   localStorage.setItem('pisco-device', device);
   const host = `${navigator.userAgentData?.brands?.find((b) => /Chrom/.test(b.brand))?.brand || 'a browser'} on ${navigator.userAgentData?.platform || navigator.platform || 'a page'}${navigator.userAgentData?.mobile ? ' (mobile)' : ''}`;
-  const connect = () => (turso ? lib.connect({ path: file, url: turso, authToken: token || undefined, clientName: 'pisco-page' }) : lib.connect(file));
+  const connect = async () => { const c = await (turso ? lib.connect({ path: file, url: turso, authToken: token || undefined, clientName: 'pisco-page' }) : lib.connect(file)); await c.exec('PRAGMA cache_size=-65536').catch(() => {}); return c; };   // (a page cache of 64 MiB: through the wasm build, a snapshot written into a smaller one takes twice as long)
   const open = async (d) => lib.AgentFS.openWith(forAgentFS(d));
   const fileOf = async (f) => { try { return await (await opfs.getFileHandle(f)).getFile(); } catch { return null; } };
   const bytesOf = async (f = file) => new Uint8Array(await (await fileOf(f)).arrayBuffer());
@@ -203,15 +203,16 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   const api = { leaseOf, claimLease, fork, heads, q, file, plainName, device, host, turso, say, draw, snapshot, push, plain, whole, cloudPush, reload, stop, times, afs: () => afs, db: () => db, current: () => current, screen };
   teleport = startTeleport(api);
   timeline = startTimeline({ ...api, goTo, forkTab, manifest: (id) => readJSON(afs, `/machine/snapshots/${id}.json`) });
-  await draw();
+  draw().catch((e) => say(e.message, 'bad'));   // (not waited for: going on does not wait for the panel)
 
   return {
     // the snapshot to go on from, or null: boot
     async restore() {
       const fresh = async (why) => { started = why; await draw(); return null; };
       if (q.get('fresh') === '1') return fresh('started over (the file keeps its snapshots)');
-      const tr = performance.now(), got = await loadSnapshot(afs, q.get('at') || await whereNow(afs), { log: (s) => say(s), cache }); if (!got) return fresh('booted (the file had no snapshot)');
-      times.read = performance.now() - tr;
+      const tr = performance.now(), at = q.get('at') || await whereNow(afs), tw = performance.now();
+      const got = await loadSnapshot(afs, at, { log: (s) => say(s), cache }); if (!got) return fresh('booted (the file had no snapshot)');
+      times.read = performance.now() - tr; const tl = performance.now();
       const want = await readJSON(afs, '/machine/image.json');
       if (want && want.digest !== image.digest) { say(`${file} is the state of image ${want.digest}, not this one`, 'bad'); return fresh('booted: the file is of another image'); }
       // going on takes the machine's lease (web/state.mjs): it hops here, and the device that had it is told it moved
@@ -219,8 +220,9 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
       await noteRestore(afs, got.manifest.id, host, { device });
       if (turso) await db.push();
       current = got.manifest.id;
-      started = `went on from the snapshot of ${when(got.manifest.created)} by ${got.manifest.host}`; await draw();
+      started = `went on from the snapshot of ${when(got.manifest.created)} by ${got.manifest.host}`; draw().catch(() => {});   // (not waited for: the machine goes on first)
       teleport.arrived(got.manifest); times.restored = performance.now();
+      console.log(`state: going on: where ${(tw - tr).toFixed(0)} ms, read ${(tl - tw).toFixed(0)} ms, the lease and the log ${(times.restored - tl).toFixed(0)} ms`);
       bases.clear(); bases.set(0, current);
       return { pc: got.manifest.pc, pages: got.manifest.pages, chunk: got.manifest.chunk, chunks: got.chunks, screen: got.manifest.screen, side: got.manifest.side, id: got.manifest.id, from: got.manifest.host };
     },

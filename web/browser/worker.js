@@ -155,8 +155,8 @@ function run(d) {
     // a snapshot goes on: its programs' modules were loaded as they were (the same table slots and memory), then its memory
     const go = restore ? (async () => {
       if (restore.side.join() !== side.map(([n]) => n).join()) throw new Error(`the snapshot's programs (${restore.side}) are not this image's`);
-      restoreMemory(memory, restore.pages, restore.chunks, restore.chunk); snap.restored(restore.chunk);
-      postMessage({ restored: restore.id });
+      const t = performance.now(); restoreMemory(memory, restore.pages, restore.chunks, restore.chunk, instance.exports); snap.restored(restore.chunk);
+      postMessage({ restored: restore.id, put: performance.now() - t, at: performance.timeOrigin + performance.now() });
       return WebAssembly.promising(instance.exports.rt_restore)(BigInt(restore.pc));
     }) : () => WebAssembly.promising(instance.exports._start)();
     go().then(() => exit(0), (err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123); });

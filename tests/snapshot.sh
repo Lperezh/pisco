@@ -53,21 +53,26 @@ echo "Linux: a shell's file, variable, folder and background counter ($at, then 
 
 # ---- Linux: autosaves (docs/linux.md#snapshots-smaller-and-in-the-background). The first snapshot above within its
 # bound; then a shell autosaved every second, the newest two kept: each autosave after the first copies only what
-# changed, the old ones and the chunks only they held go, and a second process goes on from the last one ----
+# changed, the old ones and the chunks only they held go, and a second process goes on from the last one after the
+# first was killed ----
 first=$(tr -d '\r' < $d/linux1.txt | sed -n 's/^pisco: snapshot .*(\([0-9]*\) new, \([0-9]*\) KiB gzipped).*/\2/p' | head -1)
 [ -n "$first" ] && [ "$first" -le "${SNAPSHOT_KIB_MAX:-10240}" ] || fail "the shell's snapshot is ${first:-?} KiB gzipped, more than ${SNAPSHOT_KIB_MAX:-10240} KiB ($d/linux1.txt)"
 rm -f $d/auto.db*
 input3() ({ printf '%s\n' 'mount -t devtmpfs dev /dev; mount -t proc proc /proc; cd /tmp' \
     '(i=0; while true; do i=$((i+1)); echo $i > /tmp/count; sleep 1; done) &' \
-    'sleep 8; echo "count at the end: $(cat /tmp/count)"; printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600; })
-SW_STATE=$d/auto.db SW_AUTOSAVE=1 SW_AUTOSAVE_KEEP=2 SW_CONSOLE=tty SW_CMDLINE="$cmd" timeout 600 node web/run-node.mjs $img < <(input3) > $d/auto1.txt 2>&1
+    'echo "the shell idles"'; sleep 600 > /dev/null 2>&1; })
+# (the run ends as a closed tab does: killed, between two autosaves)
+SW_STATE=$d/auto.db SW_AUTOSAVE=1 SW_AUTOSAVE_KEEP=2 SW_CONSOLE=tty SW_CMDLINE="$cmd" timeout 12 node web/run-node.mjs $img < <(input3) > $d/auto1.txt 2>&1
 out=$(tr -d '\r' < $d/auto1.txt)
 n=$(grep -c '^pisco: snapshot .* (autosave)' <<< "$out"); waits=$(sed -n 's/^pisco: snapshot at .*, the machine waited \([0-9.]*\) ms$/\1/p' <<< "$out" | tr '\n' ' ')
-[ "$n" -ge 4 ] || fail "$n autosaves in 8 s, not one a second ($d/auto1.txt)"
+[ "$n" -ge 4 ] || fail "$n autosaves in 12 s, not one a second ($d/auto1.txt)"
 grep -q '^pisco: pruned ' <<< "$out" || fail "no autosave was pruned ($d/auto1.txt)"
-# (the last autosaves copied a part of the memory: what changed, and the runtime's own)
-later=$(grep '^pisco: snapshot at .* chunks looked at' <<< "$out" | tail -n +2 | sed -n 's/.*: \([0-9]*\) of \([0-9]*\) chunks looked at.*/\1 \2/p' | awk '$1 * 4 > $2' | wc -l)
-[ "$later" = 0 ] || fail "an autosave after the first looked at more than a quarter of the memory ($d/auto1.txt)"
+# (the last three autosaves, once the shell idles, copied a part of what the first did: what changed, and the runtime's own)
+copied=$(sed -n 's/^pisco: snapshot at .* chunks looked at, \([0-9]*\) copied.*/\1/p' <<< "$out")
+whole=$(head -1 <<< "$copied"); later=$(tail -3 <<< "$copied" | awk -v w="$whole" '$1 * 3 > w' | wc -l)
+# (an image built before the runtime marked pages copies all of it each time: rebuild it, pisco build recipes/linux)
+if grep -q ' of RAM), the machine waited' <<< "$out"; then [ "$later" = 0 ] || fail "an autosave of the idle shell copied more than a third of what the first did ($d/auto1.txt)"
+else echo "the image's runtime does not say which pages were written (built before S3): what the autosaves copied not checked"; fi
 node --input-type=module - $d/auto.db > $d/auto-check.txt <<'JS' || fail "the autosaves' file is not as it should be: $(cat $d/auto-check.txt)"
 const sdk = await import('./out/npm/node_modules/agentfs-sdk/dist/index_node.js'), st = await import('./web/state.mjs');
 const afs = await sdk.AgentFS.open({ path: process.argv[2] }), list = await st.listSnapshots(afs), held = new Set();
@@ -76,8 +81,8 @@ const dir = (await afs.fs.stat('/machine/chunks')).ino, stored = (await afs.getD
 console.log(`${list.length} snapshots, ${stored} chunks stored, ${held.size} held`);
 if (list.length !== 2 || !list.every((m) => m.auto) || stored !== held.size) process.exit(1);
 JS
-input4() ({ printf '%s\n' 'sleep 2; echo "count gone on: $(cat /tmp/count)"' 'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600; })
+input4() ({ printf '%s\n' 'sleep 2; echo "count gone on: $(cat /tmp/count)"' 'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600 > /dev/null 2>&1; })
 SW_STATE=$d/auto.db SW_CONSOLE=tty timeout 600 node web/run-node.mjs $img < <(input4) > $d/auto2.txt 2>&1
 gone=$(tr -d '\r' < $d/auto2.txt | sed -n 's/^count gone on: \([0-9]*\)$/\1/p' | tail -1)
 [ -n "$gone" ] && [ "$gone" -ge 3 ] || fail "the shell did not go on from its last autosave ($d/auto2.txt)"
-echo "Linux: the snapshot $first KiB gzipped; $n autosaves in 8 s (the machine waited $waits ms), the newest 2 kept ($(cat $d/auto-check.txt)); the last went on in another process (count $gone)"
+echo "Linux: the snapshot $first KiB gzipped; $n autosaves in 12 s (the machine waited $waits ms), the newest 2 kept ($(cat $d/auto-check.txt)); the last went on in another process (count $gone)"
