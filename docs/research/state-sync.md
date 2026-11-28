@@ -50,11 +50,33 @@ file's format became so that two devices can both go on from one snapshot.
 
 ```sh
 tools/setup-turso.sh                                     # out/tools/tursodb (sha256 pinned)
-out/tools/tursodb --sync-server 127.0.0.1:8571 out/states/remote.db &
-SW_STATE=out/states/a.db SW_STATE_URL=http://127.0.0.1:8571 target/release/pisco run out/images/linux   # device a
-SW_STATE=out/states/b.db SW_STATE_URL=http://127.0.0.1:8571 target/release/pisco run out/images/linux   # device b goes on
-# the page: ...index.html?image=/files/0/&turso=http://127.0.0.1:8571
+node tools/serve.mjs 8000 web out/images/linux --sync out/states/sync/      # the page, and /sync/db/<name>: tursodb below it
+SW_STATE=http://127.0.0.1:8000/sync/db/linux target/release/pisco run out/images/linux   # a device: a replica in ~/.cache/pisco/states
+SW_STATE=out/states/b.db SW_STATE_URL=http://127.0.0.1:8000/sync/db/linux node web/run-node.mjs out/images/linux   # another, its own file
+# the page: http://127.0.0.1:8000/browser/index.html?image=/files/0/&turso=http://127.0.0.1:8000/sync/db/linux
 ```
+
+### One setting: this machine's server or Turso's cloud
+
+Every client takes one URL, and a token with it when the server wants one: Node as `SW_STATE_URL` and
+`SW_STATE_TOKEN` (or `SW_STATE=<url>`, which `pisco run --state <url>` sets), `tools/state.mjs` the same, and the
+page as `&turso=<url>`. Nothing names the local server: `/sync` is only where tools/serve.mjs puts what its `--sync`
+says.
+
+| | This machine's tursodb | Turso's cloud |
+|---|---|---|
+| the URL | `http://<host>:<port>` (one database), `.../db/<name>` (`--sync-dir`) | `libsql://<db>-<org>.turso.io` (the clients make it `https://`) |
+| auth | none | `Authorization: Bearer <token>` (`SW_STATE_TOKEN`; the page asks once and keeps it in localStorage) |
+| the path | below the host as given: the clients add `/v2/pipeline` and `/pull-updates` to the URL as it is | the database is the host; nothing below it |
+| through tools/serve.mjs | `--sync <file.db>` or `--sync <dir>/`: it starts tursodb, `/sync/...` is proxied to it | `--sync libsql://...` with `SW_STATE_TOKEN` in its environment: `/sync` is proxied to the cloud and the token is added there, so the page and Node use `https://<preview>/sync` with no token of their own |
+
+- **A path below a host works**, for `sync` in Node and `sync-wasm` in Chrome: `tests/run.sh sync` runs every
+  client through `http://127.0.0.1:<port>/sync/db/<name>`, the page's from another origin (the proxy keeps tursodb's
+  `Access-Control-Allow-Origin: *` and answers `Cross-Origin-Resource-Policy: cross-origin`). The URL must not end in
+  `/` (the clients would ask for `//v2/pipeline`); `syncUrl` (web/state.mjs) trims it.
+- **The proxy streams both ways** and sets no time limit, as a pull with `longPollTimeoutMs` may wait.
+- **Not checked against the cloud**: the cloud's CORS for a page that reaches it directly, and its MVCC servers, whose
+  pulls are logical logs rather than pages (the clients detect which on their first pull).
 
 ## The protocol, as the client speaks it
 
@@ -99,6 +121,23 @@ snapshots, pushes and pulls:
   was. S0's files stay readable as they are: they are read through directory entries, whatever their numbers.
 - **`SW_STATE_DEVICE`** names the device in the file; by default it is this machine's name and a hash of the file's
   path, so two replicas on one machine are two devices. The page keeps a random `page-<hex>` in its localStorage.
+
+## The handoff: one device runs the machine
+
+Branches keep both devices' work; a lease says which one the machine is on now. `machine:lease = { device, until,
+head }` in the kv (web/state.mjs):
+
+- **Going on takes it** (`claimLease`): Node's run and the page's restore claim it for their device, at the snapshot
+  they go on from, and push it at once. Each snapshot by the holder renews it (`until`: a day on).
+- **A device that holds the state but not the lease** is told so (`leaseOf(afs, device)`: `held`, `mine`), and its
+  snapshot is refused (`saveSnapshot` throws `code: 'MOVED'`, with the lease). Its choices: take it back (`claimLease`,
+  which gives the head to go on from, the holder's newest) or fork (`fork`: its snapshots go on from its own head as a
+  branch of its own, and the lease stays). Node: run again, or `SW_STATE_FORK=1`; the page: "moved to <device>",
+  ⤺ take it back, ⑂ fork (the refused snapshot is kept then). Hosts pull before a snapshot, to see a move.
+- **Where a run goes on**: the lease's head while it is held (`whereNow`), else the newest branch. `heads` lists every
+  device's head, the newest first, with which holds the lease and which forked.
+- **Limits**: a lease is as fresh as the last pull, and two claims at once are settled as any row is, by the last
+  push. A lease not renewed for a day is nobody's. An import keeps the lease taken later.
 
 ## Portability: the file outside the server
 

@@ -21,8 +21,10 @@ export const CHUNK = 65536;
 const hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 export const sha256 = async (bytes) => hex(await crypto.subtle.digest('SHA-256', bytes));
 const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
-const gzip = (bytes) => pipe(bytes, new CompressionStream('gzip'));
-const gunzip = (bytes) => pipe(bytes, new DecompressionStream('gzip'));
+let gzip = (bytes) => pipe(bytes, new CompressionStream('gzip'));
+let gunzip = (bytes) => pipe(bytes, new DecompressionStream('gzip'));
+// (a host's own gzip, faster than the streams: Node's zlib takes a fifth of their time for a chunk)
+export function useGzip(z, unz) { gzip = async (b) => z(b); gunzip = async (b) => unz(b); }
 
 // the memory as it is now: its size in wasm pages and its chunks that are not all zeros (copies). Synchronous: the
 // machine waits in host_snapshot while this runs
@@ -51,6 +53,9 @@ export function useBuffer(from) { toBuffer = from; }
 // A database of Turso's sync builds (@tursodatabase/sync in Node, sync-wasm in the page), made one agentfs-sdk can use:
 // their prepare() returns a promise (a remote write may need one), the SDK's callers want the statement itself. With
 // remote writes off, the statement is the local one, which their base class gives without a promise
+// a sync server's URL as Turso's clients want it: they add /v2/pipeline and /pull-updates to it as it is, so no slash
+// at its end (libsql:// they make https:// themselves)
+export const syncUrl = (u) => u.replace(/\/+$/, '');
 export function forAgentFS(db) {
   if (typeof db.push !== 'function') return db;
   const prepare = Object.getPrototypeOf(Object.getPrototypeOf(db)).prepare;
@@ -102,9 +107,16 @@ async function writer(afs) {
     record: (name, t0, t1, params, result) => log.run(randomId(), name, JSON.stringify(params), JSON.stringify(result), 'success', t0, t1, (t1 - t0) * 1000),
   };
 }
-async function readChunkFiles(afs, dir) {
-  const rows = await afs.getDatabase().prepare('SELECT d.name AS name, f.data AS data FROM fs_dentry d JOIN fs_data f ON f.ino = d.ino WHERE d.parent_ino = ? ORDER BY d.name, f.chunk_index').all(dir);
-  const parts = new Map(); for (const r of rows) { if (!parts.has(r.name)) parts.set(r.name, []); parts.get(r.name).push(new Uint8Array(r.data)); }
+// the chunk files of a folder, by name: the ones named (a snapshot's), or all of them
+async function readChunkFiles(afs, dir, names = null) {
+  const db = afs.getDatabase(), parts = new Map();
+  if (names) {
+    const one = db.prepare('SELECT f.data AS data FROM fs_dentry d JOIN fs_data f ON f.ino = d.ino WHERE d.parent_ino = ? AND d.name = ? ORDER BY f.chunk_index');
+    for (const name of names) { const rows = await one.all(dir, name); if (rows.length) parts.set(name, rows.map((r) => new Uint8Array(r.data))); }
+    return parts;
+  }
+  const rows = await db.prepare('SELECT d.name AS name, f.data AS data FROM fs_dentry d JOIN fs_data f ON f.ino = d.ino WHERE d.parent_ino = ? ORDER BY d.name, f.chunk_index').all(dir);
+  for (const r of rows) { if (!parts.has(r.name)) parts.set(r.name, []); parts.get(r.name).push(new Uint8Array(r.data)); }
   return parts;
 }
 const join = (list) => { const n = list.reduce((a, b) => a + b.length, 0), out = new Uint8Array(n); let at = 0; for (const b of list) { out.set(b, at); at += b.length; } return out; };
@@ -122,6 +134,9 @@ const headKey = (device) => `machine:head:${device}`;
 // holds yet are written; the rest is the manifest. One transaction, so that a snapshot is there whole or not at all
 export async function saveSnapshot(afs, s, { log = () => {}, device = 'local' } = {}) {
   const t0 = Date.now(), db = afs.getDatabase();
+  // (the machine has moved to a device that holds the lease: no snapshot over it, unless this device forked)
+  const lease = await leaseOf(afs, device), forked = !!(await afs.kv.get(forkKey(device)));
+  if (lease?.held && !lease.mine && !forked) throw Object.assign(new Error(`moved to ${lease.device}: take it back (claimLease) or fork`), { code: 'MOVED', lease });
   const image = await readJSON(afs, '/machine/image.json');
   if (image && s.image && image.digest !== s.image.digest) throw new Error(`this state is of image ${image.digest}, not ${s.image.digest}`);
   const parent = s.parent !== undefined ? s.parent : (await afs.kv.get(headKey(device))) || (await afs.kv.get('machine:head')) || null;
@@ -142,6 +157,7 @@ export async function saveSnapshot(afs, s, { log = () => {}, device = 'local' } 
     await w.json(`/machine/snapshots/${id}.json`, { id, parent, created: new Date().toISOString(), host: s.host, device, note: s.note || '',
       pc: '0x' + BigInt.asUintN(64, BigInt(s.pc)).toString(16), pages: s.pages, side: s.side || [], screen: s.screen || '', chunks: list });
     await afs.kv.set('machine:head', id); await afs.kv.set(headKey(device), id);
+    if (!forked) await afs.kv.set(LEASE, leaseFor(device, id));   // (the lease's holder, or a device where no lease is held, holds it on)
     await w.record('snapshot', Math.floor(t0 / 1000), tick(), { host: s.host, device, parent }, { id, chunks: list.length, new: fresh, bytes: freshBytes });
     await db.exec('COMMIT');
     log(`snapshot ${id}: ${list.length} chunks of 64 KiB (${fresh} new, ${(freshBytes / 1048576).toFixed(1)} MiB gzipped) in ${Date.now() - t0} ms`);
@@ -149,12 +165,13 @@ export async function saveSnapshot(afs, s, { log = () => {}, device = 'local' } 
   } catch (e) { await db.exec('ROLLBACK').catch(() => {}); throw e; }
 }
 
-// the snapshot to go on from (by id, or else the newest branch): its manifest and its chunks
+// the snapshot to go on from (by id, or else where the machine is: the lease's head, or the newest branch): its
+// manifest and its chunks
 export async function loadSnapshot(afs, id = null, { log = () => {} } = {}) {
   const t0 = Date.now();
-  id = id || (await listBranches(afs))[0]?.id || await afs.kv.get('machine:head'); if (!id) return null;
+  id = id || await whereNow(afs) || await afs.kv.get('machine:head'); if (!id) return null;
   const m = await readJSON(afs, `/machine/snapshots/${id}.json`); if (!m) throw new Error(`no snapshot ${id} in this state`);
-  const stored = await readChunkFiles(afs, (await afs.fs.stat('/machine/chunks')).ino), cache = new Map();
+  const stored = await readChunkFiles(afs, (await afs.fs.stat('/machine/chunks')).ino, new Set(m.chunks.map(([, h]) => h))), cache = new Map();
   const chunks = await Promise.all(m.chunks.map(async ([index, h]) => {
     if (!stored.has(h)) throw new Error(`snapshot ${id}: its chunk ${h} is not in this state`);
     if (!cache.has(h)) cache.set(h, gunzip(join(stored.get(h))));
@@ -185,9 +202,51 @@ export async function listBranches(afs) {
     fork: s === leaves[0] ? null : line(s).find((id) => main.has(id)) || null }));
 }
 
+// The handoff: one device at a time runs the machine and holds machine:lease = { device, until, head }. A device that
+// goes on from the state takes the lease (claimLease: the machine hops to it), and each snapshot it takes renews it. A
+// device that holds the state but not the lease is told "moved to <device>" (leaseOf) and its snapshots are refused
+// (saveSnapshot: code MOVED), until it takes the lease back (claimLease, then go on from the head it gives: the
+// newest) or forks (fork: its snapshots go on as a branch of its own, the lease left where it is). A lease not
+// renewed within its time (until) is held by nobody. With sync, a lease is only as fresh as the last pull, and two
+// claims at once are settled as any row: the last push wins
+const LEASE = 'machine:lease', LEASE_MS = 24 * 3600 * 1000;
+const forkKey = (device) => `machine:fork:${device}`;
+const leaseFor = (device, head, ms = LEASE_MS) => ({ device, until: new Date(Date.now() + ms).toISOString(), head });
+// the lease: { device, until, head, held (not expired), mine (this device's) }, or null
+export async function leaseOf(afs, device = null) {
+  const l = await afs.kv.get(LEASE); if (!l) return null;
+  return { ...l, held: Date.parse(l.until) > Date.now(), mine: l.device === device };
+}
+// where the machine is now: the lease's head when it is held, or else the newest branch
+export async function whereNow(afs) {
+  const l = await leaseOf(afs); return (l?.held && l.head) || (await listBranches(afs))[0]?.id || null;
+}
+// this device takes the lease (a teleport, or taking it back): the head to go on from, the newest where the machine
+// is (or one given); this device's fork, if it had one, ends
+export async function claimLease(afs, device, { head = null, ms = LEASE_MS } = {}) {
+  head = head || await whereNow(afs);
+  await afs.kv.set(LEASE, leaseFor(device, head, ms)); await afs.kv.delete(forkKey(device)).catch(() => {});
+  return { ...leaseFor(device, head, ms), held: true, mine: true };
+}
+// this device goes on on its own branch: its snapshots are kept (from its own head on), the lease stays with its holder
+export async function fork(afs, device) {
+  const l = await leaseOf(afs, device);
+  await afs.kv.set(forkKey(device), { from: l?.device || null, at: new Date().toISOString() });
+  return (await afs.kv.get(headKey(device))) || null;
+}
+// every device's head, the newest first: { device, id, created, host, lease (it holds it), fork (it forked) }
+export async function heads(afs) {
+  const l = await leaseOf(afs), out = [];
+  for (const { key, value } of await afs.kv.list('machine:head:')) {
+    const device = key.slice('machine:head:'.length), m = await readJSON(afs, `/machine/snapshots/${value}.json`);
+    out.push({ device, id: value, created: m?.created || '', host: m?.host || '', lease: !!(l?.held && l.device === device), fork: !!(await afs.kv.get(forkKey(device))) });
+  }
+  return out.sort((a, b) => b.created.localeCompare(a.created));
+}
+
 // every snapshot of one state file (another device's, an S0 file, a plain export) kept in this one too: the snapshots
 // it lacks, their chunks as they are stored (gzipped), its image when this one has none, its heads where this one has
-// none, and the rows of its log this one has not (numbered anew)
+// none, its lease when it was taken later, and the rows of its log this one has not (numbered anew)
 export async function importState(to, from, { log = () => {} } = {}) {
   const image = await readJSON(from, '/machine/image.json'), mine = await readJSON(to, '/machine/image.json');
   if (image && mine && image.digest !== mine.digest) throw new Error(`that state is of image ${image.digest}, not ${mine.digest}`);
@@ -205,6 +264,8 @@ export async function importState(to, from, { log = () => {} } = {}) {
       await w.json(`/machine/snapshots/${s.id}.json`, m);
     }
     for (const { key, value } of await from.kv.list('machine:head')) if ((await to.kv.get(key)) === undefined) await to.kv.set(key, value);
+    const lease = await from.kv.get(LEASE), ours = await to.kv.get(LEASE);   // (the lease taken later: the file's, if it went on elsewhere since)
+    if (lease && (!ours || lease.until > ours.until)) await to.kv.set(LEASE, lease);
     const row = (r) => [r.name, r.parameters, r.result, r.started_at].join('\n');
     const mineLog = new Set((await db.prepare('SELECT name, parameters, result, started_at FROM tool_calls').all()).map(row));
     for (const r of await from.getDatabase().prepare('SELECT * FROM tool_calls ORDER BY started_at').all()) {

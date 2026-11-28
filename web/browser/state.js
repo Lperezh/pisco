@@ -10,7 +10,7 @@
 //          its token is asked once and kept in this browser's localStorage, a server of this machine (http://) needs none)
 // The panel lists the snapshots as a tree's branches (web/state.mjs, listBranches): the snapshots no other goes on from,
 // each with the devices whose head it is. The page goes on from the newest unless &at= says another.
-import { saveSnapshot, loadSnapshot, listSnapshots, listBranches, noteRestore, readJSON, forAgentFS, sha256, importState, stripSync } from '../state.mjs';
+import { saveSnapshot, loadSnapshot, listSnapshots, listBranches, noteRestore, readJSON, forAgentFS, sha256, importState, stripSync, leaseOf, claimLease, fork, whereNow, syncUrl } from '../state.mjs';
 
 // A replica stays portable (docs/research/state-sync.md): what leaves the page is a plain file, sync's tables dropped,
 // and a plain file that comes in is imported into the replica, never put in its place (sync would replace it with the
@@ -33,7 +33,7 @@ const css = `#state{position:fixed;top:.5em;right:.5em;max-width:30em;background
 #state li.head{color:#8f8}#state .msg{color:#9ab;margin-top:.3em;white-space:pre-wrap}`;
 
 export async function openPageState({ q, image, log, request }) {
-  const turso = q.get('turso'), name = q.get('state') || image.settings.name || 'machine';
+  const turso = q.get('turso') && syncUrl(q.get('turso')), name = q.get('state') || image.settings.name || 'machine';
   const file = turso ? `pisco-${name}.${(await sha256(new TextEncoder().encode(turso))).slice(0, 6)}.db` : `pisco-${name}.db`;   // (a replica never takes a plain file's name: sync would replace it)
   const opfs = await navigator.storage.getDirectory();
   const say = (s) => { log(`state: ${s}`); if (msg) msg.textContent = s; };
@@ -80,12 +80,30 @@ export async function openPageState({ q, image, log, request }) {
     const bytes = new Uint8Array(await i.files[0].arrayBuffer());
     if (turso) { await importBytes(afs, bytes, say); say(`${i.files[0].name} imported, pushed to ${turso}: ${(await cloudPush()).toFixed(2)} MiB`); await draw(); return; }
     await db.close(); await replace(bytes); reload({}); }; i.click(); };
-  let current = null;
+  let current = null, pending = null;   // (pending: a snapshot refused because the machine moved, kept for a fork)
+  const keep = async (s) => {
+    if (turso) await db.pull();   // (has the machine moved to another device since?)
+    let id;
+    try { id = await saveSnapshot(afs, { ...s, parent: current, host, image: { digest: image.digest, name: image.settings.name } }, { log: say, device }); }
+    catch (e) { if (e.code !== 'MOVED') throw e; pending = s; await draw(); say(`the machine has moved to ${e.lease.device}: this snapshot is not kept. Take it back, or fork`); return null; }
+    pending = null; current = id; await draw(); say(`snapshot ${id} kept in ${file}`);
+    if (q.get('push') === '1') await push();
+    if (turso) { say(`snapshot ${id} pushed to ${turso}: ${(await cloudPush()).toFixed(2)} MiB`); db.pull().catch(() => {}); }   // (its echo: web/run-node.mjs)
+    return id;
+  };
   async function draw() {
     const list = await listSnapshots(afs), branches = await listBranches(afs), head = await afs.kv.get(`machine:head:${device}`);
     const tips = new Map(branches.map((b) => [b.id, b]));
     panel.innerHTML = `<b>${file}</b> · AgentFS in OPFS${turso ? ` · a replica of ${turso}` : ''} · ${list.length} snapshot${list.length === 1 ? '' : 's'}${branches.length > 1 ? `, ${branches.length} branches` : ''} · this is ${device}<br>`;
     const button = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.onclick = () => fn().catch((e) => say(e.message)); panel.append(b); };
+    // the lease (web/state.mjs): where the machine runs
+    const lease = await leaseOf(afs, device);
+    if (lease?.held && !lease.mine) {
+      const b = document.createElement('div'); b.innerHTML = `<b>moved to ${lease.device}</b> (${lease.head || 'no snapshot'}) `; panel.append(b);
+      button('⤺ take it back', async () => { const l = await claimLease(afs, device); if (turso) await db.push(); reload({ at: l.head }); });
+      button('⑂ fork', async () => { await fork(afs, device); if (pending) await keep(pending); else { await draw(); say('forked: this device\'s snapshots are a branch of its own'); } });
+      panel.append(document.createElement('br'));
+    } else if (lease?.mine) panel.append(Object.assign(document.createElement('div'), { textContent: `▶ the machine runs here (its lease until ${lease.until.slice(11, 19)})` }));
     button('📸 snapshot', async () => { if (!request()) say('the machine is not running'); else say('a snapshot…'); });
     button('⇪ push', push); button('⇩ pull', async () => reload({ pull: '1' })); button('⬇ .db', download); button('📂 open', async () => openFile());
     button('↺ boot afresh', async () => reload({ fresh: '1' }));
@@ -106,19 +124,22 @@ export async function openPageState({ q, image, log, request }) {
     // the snapshot to go on from, or null: boot
     async restore() {
       if (q.get('fresh') === '1') return null;
-      const got = await loadSnapshot(afs, q.get('at') || null, { log: (s) => say(s) }); if (!got) return null;
+      const got = await loadSnapshot(afs, q.get('at') || await whereNow(afs), { log: (s) => say(s) }); if (!got) return null;
       const want = await readJSON(afs, '/machine/image.json');
       if (want && want.digest !== image.digest) { say(`${file} is the state of image ${want.digest}, not this one: booting`); return null; }
-      await noteRestore(afs, got.manifest.id, host, { device }); current = got.manifest.id; await draw();
+      // going on takes the machine's lease: it hops here, and the device that had it is told it moved
+      await claimLease(afs, device, { head: got.manifest.id }); await noteRestore(afs, got.manifest.id, host, { device });
+      if (turso) await db.push();
+      current = got.manifest.id; await draw();
       return { pc: got.manifest.pc, pages: got.manifest.pages, chunks: got.chunks, screen: got.manifest.screen, side: got.manifest.side, id: got.manifest.id, from: got.manifest.host };
     },
     // the worker's snapshot (host_snapshot): kept in the file
-    async save(s) {
-      const id = await saveSnapshot(afs, { ...s, parent: current, host, image: { digest: image.digest, name: image.settings.name } }, { log: say, device });
-      current = id; await draw(); say(`snapshot ${id} kept in ${file}`);
-      if (q.get('push') === '1') await push();
-      if (turso) say(`snapshot ${id} pushed to ${turso}: ${(await cloudPush()).toFixed(2)} MiB`);
-      return id;
-    },
+    save: keep,
+    // for another panel (the UX's): the state as it is now, and the database's sync, both through web/state.mjs's API
+    // (leaseOf, claimLease, fork, heads, listBranches): state.afs(), state.device, state.pull(), state.push()
+    afs: () => afs, device, turso,
+    pull: async () => { if (turso) await db.pull(); await draw(); },
+    push: async () => (turso ? cloudPush() : 0),
+    redraw: () => draw(),
   };
 }
