@@ -60,7 +60,11 @@ Section "Screen"
 EndSection
 CONF
 t0=$(date +%s)
-Xorg :0 vt7 -sharevts -novtswitch -nolisten tcp -keeptty > /tmp/xorg.out 2>&1 &
+# (XORG_ARGS: more of Xorg's options, -dumbSched for one; XORG_QEMU: Xorg on qemu-user, the x86-64 oracle)
+X=Xorg; [ -n "$XORG_QEMU" ] && X="/.pisco/qemu-x86_64 /usr/libexec/Xorg"
+$X :0 vt7 -sharevts -novtswitch -nolisten tcp -keeptty ${XORG_ARGS} > /tmp/xorg.out 2>&1 &
+# (if Xorg ends, the end of what it said, on the console: "XORG-EXITED", then "XORG:" lines)
+xpid=$!; ( while kill -0 $xpid 2>/dev/null; do sleep 2; done; echo "XORG-EXITED"; tail -40 /tmp/xorg.out | sed "s/^/XORG: /" ) &
 for i in $(seq 120); do [ -e /tmp/.X11-unix/X0 ] && break; sleep 0.5; done
 echo "Xorg up in $(( $(date +%s) - t0 )) s"; tail -5 /tmp/xorg.out
 export DISPLAY=:0
@@ -71,4 +75,5 @@ xeyes -geometry 200x150+700+60 &
 xclock -geometry 200x200+700+260 &
 sleep 2; echo GUI-UP
 [ -n "$GUI_BENCH" ] && /opt/gui/bench.sh
+[ -n "$GUI_APPS" ] && /opt/gui/apps.sh   # (more X programs: xcalc, xmessage, xfontsel, xboard)
 sleep 100000
