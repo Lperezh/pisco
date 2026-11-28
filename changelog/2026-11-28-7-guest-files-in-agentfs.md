@@ -11,4 +11,7 @@ reads.
   snapshot, so a file the guest held open reads on in another process.
 - **The files are not rolled back**: a machine that goes on from an older snapshot sees the files as they are now.
 
-Still missing: the page (its worker answers 9P with an error), and files written on two diverged replicas collide.
+- **Two devices' files do not collide**: a new file is numbered by the hash of its path, as the snapshots' files are,
+  so files the guest makes on two diverged replicas are all kept.
+
+Still missing: the page (its worker answers 9P with an error), and merging one file both devices changed.
