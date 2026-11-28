@@ -44,6 +44,15 @@ void rt_dispatch(Cpu *c, u64 t) {
   unsigned lo = 0, hi = fn_count;
   while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
   if (lo < fn_count && fn_addrs[lo] == t) { fn_ptrs[lo](c); return; }
+#if GUEST_BITS == 32 && defined(__wasm__)
+  // what is there (code the program made or loaded, or a pointer gone wrong) and the registers, to tell which
+  if (t + 16 <= __builtin_wasm_memory_size(0) * 65536ull) {
+    const u8 *b = (const u8 *)(uptr)t;
+    rt_log("at 0x%llx: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x; eax %x ebx %x ecx %x edx %x esi %x edi %x ebp %x esp %x", t,
+           b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15],
+           (u32)R[RAX], (u32)R[RBX], (u32)R[RCX], (u32)R[RDX], (u32)R[RSI], (u32)R[RDI], (u32)R[RBP], (u32)R[RSP]);
+  }
+#endif
   rt_fatal("indirect call or jump to 0x%llx, which is no lifted function (return address 0x%llx)", t, (u64)MP(R[RSP]));
 }
 
