@@ -1164,7 +1164,9 @@ thread_local! {
 /// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
 fn patched_field(a: u64, size: u64, bits: usize) -> String {
     // (+dos_code_delta: where a copy of the routine runs, the copy's own field: rt/dos/irq.c, code a program copies)
-    let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x} + dos_code_delta))"), 2 => format!("(s16)M16((u32)(0x{a:x} + dos_code_delta))"), _ => format!("(s32)M32((u32)(0x{a:x} + dos_code_delta))") };
+    // (an HMI driver's: +dos_blob_delta, where the program loaded it: rt/dos/blob.c)
+    let d = if dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| a >= *h && a < h + n) { "dos_blob_delta" } else { "dos_code_delta" };
+    let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x} + {d}))"), 2 => format!("(s16)M16((u32)(0x{a:x} + {d}))"), _ => format!("(s32)M32((u32)(0x{a:x} + {d}))") };
     format!("(u{bits})(s{w})({load})", w = bits.max(8 * size as usize))
 }
 /// A DOS app's call: when the callee returned somewhere else, with this call's frame gone from the stack (a "call"

@@ -48,7 +48,6 @@ const SW = {
   SW_BREAK_DUMP: ['debug', 'with SW_BREAK: memory logged too, <hex address or register>[+/-<hex>],<bytes>'],
   SW_WATCH: ['debug', 'with a lift traced by pc: a guest byte checked as each block is entered; a change is logged with the blocks before it'],
   SW_SMC: ['debug', 'a DOS app: the code objects compared with what was loaded, to find code the program writes over (rt/dos)'],
-  SW_DOS_DRIVER_FIELDS: ['debug', 'a DOS app: an HMI driver\'s patched fields (its own selector) read where the program loaded it (rt/dos/blob.c; off by default: docs/daggerfall.md)'],
   SW_CALL_STATS: ['debug', 'count every import\'s calls'],
   SW_D3D9_FRAMES: ['debug', 'Direct3D 9\'s calls of every frame'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],

@@ -216,6 +216,7 @@ static inline void dos_ret(Cpu *c, u32 t) { dos_rt = t; if (__builtin_expect(t <
 // heap, once per light): a `rep movs` from a lifted function's first byte is noted, and a call into the copy runs the
 // function lifted from the original, its patched fields read from the copy (dos_code_delta: copy - original)
 extern u32 dos_code_delta;
+extern u32 dos_blob_delta;   // an HMI driver's patched fields: where the program loaded it - its home (rt/dos/blob.c)
 void dos_note_copy(u32 dst, u32 src, u32 bytes);
 int dos_call_copy(struct Cpu *c, u64 t);
 void dos_call_far(struct Cpu *c, u16 sel, u32 off);   // a far call: to the program, or to a driver it loaded (rt/dos/blob.c)
