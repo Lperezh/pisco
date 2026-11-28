@@ -21,7 +21,8 @@ import { openPageState } from './state.js';
 import { problems, sharedMemory, explain } from './support.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
-const bus = new BroadcastChannel('pisco');
+// the page's own channel with its workers (each worker is told its name): two tabs of one origin do not hear each other
+const busName = `pisco-${crypto.getRandomValues(new Uint32Array(1))[0].toString(16)}`, bus = new BroadcastChannel(busName);
 const workers = [];
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
@@ -116,7 +117,7 @@ function render() {
   });
 }
 const log = (s) => { console.log(s); print(s + '\n'); };
-const startPooled = (slot) => { const w = new Worker('worker.js', { type: 'module' }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
+const startPooled = (slot) => { const w = new Worker('worker.js', { type: 'module', name: busName }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
@@ -364,7 +365,7 @@ else {
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, fetch(image.url + blobPath(digest)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
   const startProcess = (data) => {
-    const w = new Worker('worker.js', { type: 'module' }); workers.push(w);
+    const w = new Worker('worker.js', { type: 'module', name: busName }); workers.push(w);
     w.onmessage = async (e) => {
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       if (m.snapshotWord !== undefined) snapWord = m.snapshotWord;

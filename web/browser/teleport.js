@@ -77,7 +77,7 @@ export function startTeleport(s) {
   };
   // the holder keeps its state where the room's other devices fetch it (after each snapshot), and listens
   const hold = () => {
-    holder = true; state = 'holding';
+    holder = true; state = 'holding'; s.draw().catch(() => {});
     poll(async () => { const l = await read(); if (!l) return; if (l.want && l.want.device !== device) await handOver(l.want); else if (l.holder && l.holder !== device) moved(l); });
   };
   async function takeBack() {
@@ -121,9 +121,9 @@ export function startTeleport(s) {
     },
     // its first output: the numbers on screen, and in the lease for the page it came from
     async firstOutput(times) {
-      if (!room && !times.fetched) return;   // (a link to a fixed snapshot: its numbers too)
+      if (!times.fetched) return;   // (only what came from elsewhere: a teleport, or a link to a fixed snapshot)
       const l = room ? await read().catch(() => null) : null, since = l?.click ? Date.now() - l.click : null, bytes = times.fetched?.bytes ?? l?.bytes ?? 0;
-      const stages = [times.fetched && `fetched ${(times.fetched.ms / 1000).toFixed(1)} s`, `opened ${(times.opened / 1000).toFixed(1)} s`, times.read !== undefined && `read ${(times.read / 1000).toFixed(1)} s`, `first output ${(times.output / 1000).toFixed(1)} s after the page began`].filter(Boolean).join(' · ');
+      const stages = [times.fetched && `fetched ${(times.fetched.ms / 1000).toFixed(1)} s`, `opened ${(times.opened / 1000).toFixed(1)} s`, times.read !== undefined && `read ${(times.read / 1000).toFixed(1)} s`, `module ready at ${(times.start / 1000).toFixed(1)} s, AgentFS ${(times.lib / 1000).toFixed(1)} s`, times.restored && `memory handed over at ${(times.restored / 1000).toFixed(1)} s`, `first output at ${(times.output / 1000).toFixed(1)} s after the page opened`].filter(Boolean).join(' · ');
       say(`teleported: ${MB(bytes)}${since !== null ? `, ${(since / 1000).toFixed(1)} s from the click` : ''}: ${stages}`);
       const toast = el('div', { className: 'pisco-ui toast' }, el('b', { textContent: `${MB(bytes)} · ${((since ?? times.output) / 1000).toFixed(1)} s` }), el('br'),
         el('span', { textContent: `${since !== null ? 'from the click there to the first output here' : 'from loading to the first output'} · ${stages}` }));

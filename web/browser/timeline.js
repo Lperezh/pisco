@@ -45,7 +45,7 @@ export function startTimeline({ goTo, forkTab, manifest, say, q }) {
   fork.onclick = () => { const s = at(); if (s) forkTab(s.id).catch((e) => say(e.message, 'bad')); };
   return {
     update(snapshots, branches, cur) {
-      list = snapshots; current = cur;
+      list = snapshots; current = cur; window.piscoTimeline = { list, current };   // (for scripts: tools, recordings)
       // each branch a colour: a snapshot takes the colour of the newest branch that goes through it
       colour = new Map(); const byId = new Map(list.map((s) => [s.id, s]));
       branches.slice().reverse().forEach((b, i) => { const c = COLOURS[(branches.length - 1 - i) % COLOURS.length]; for (let x = byId.get(b.id); x; x = byId.get(x.parent)) colour.set(x.id, c); });

@@ -63,7 +63,7 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   const opfs = await navigator.storage.getDirectory();
   let msg = null, lastMsg = '';
   const say = (s, cls = '') => { log(`state: ${s}`); lastMsg = s; if (msg) { msg.textContent = s; msg.className = `msg ${cls}`; } };
-  const lib = await import(q.get('agentfs') || (turso ? '/npm/agentfs-sync-browser.js' : '/npm/agentfs-browser.js'));
+  const tl = performance.now(), lib = await import(q.get('agentfs') || (turso ? '/npm/agentfs-sync-browser.js' : '/npm/agentfs-browser.js'));
   const tokenKey = `pisco-turso-token:${turso}`, local = /^http:/.test(turso || '');
   const token = turso && !local ? q.get('turso_token') || localStorage.getItem(tokenKey) || prompt(`Turso auth token for ${turso}`) || '' : '';
   if (turso && token) localStorage.setItem(tokenKey, token);
@@ -83,7 +83,7 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   // a file from elsewhere in place of this browser's (a plain file): this browser's kept as <file>.previous (one, the last)
   const replace = async (bytes) => { if (await fileOf(file)) await write(`${file}.previous`, await bytesOf()).catch(() => {}); await write(file, bytes); };
   const once = (keys) => { const u = new URL(location.href); for (const k of keys) u.searchParams.delete(k); history.replaceState(null, '', u.href); };
-  const times = { start: t0 };   // the stages of going on, for the numbers on screen: fetched, opened, read, first output
+  const times = { start: t0, lib: performance.now() - tl };   // the stages of going on, for the numbers on screen: fetched, opened, read, first output
   let incomingBytes = null;      // (a file fetched: put in place, or imported into the replica once it is open)
   const fetched = async (url, what) => {
     const t = performance.now(), r = await fetch(url, { cache: 'no-store' }); if (!r.ok) { say(`${what} has no state file (${r.status})`, 'warn'); return false; }
@@ -95,7 +95,8 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   else if (q.get('pull') === '1') await fetched(`/state/${plainName}`, `the server's ${plainName}`).catch((e) => say(`pull: ${e.message}`, 'bad'));
   once(['state_url', 'pull', 'fresh', 'at', 'turso_token']);   // (a reload goes on from the file's newest snapshot)
   let t = performance.now(), db = await connect(), afs = await open(db);
-  if (turso) { await db.pull(); say(`pulled from ${turso}`); }
+  if (turso) { const tp = performance.now(); await db.pull(); const st = await db.stats().catch(() => null); say(`pulled from ${turso}`);
+    if (q.get('room') && q.get('at')) times.fetched = { ms: performance.now() - tp, bytes: st?.networkReceivedBytes || 0 }; }   // (a teleport's: its numbers)
   if (incomingBytes) { await importBytes(afs, incomingBytes, say); await db.push(); incomingBytes = null; }
   times.opened = performance.now() - t;
   // the file whole, as one SQLite file: its log written into it, then read while the database is closed
@@ -206,11 +207,11 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
       if (want && want.digest !== image.digest) { say(`${file} is the state of image ${want.digest}, not this one`, 'bad'); return fresh('booted: the file is of another image'); }
       await noteRestore(afs, got.manifest.id, host, { device }); current = got.manifest.id;
       started = `went on from the snapshot of ${when(got.manifest.created)} by ${got.manifest.host}`; await draw();
-      teleport.arrived(got.manifest);
+      teleport.arrived(got.manifest); times.restored = performance.now();
       return { pc: got.manifest.pc, pages: got.manifest.pages, chunks: got.chunks, screen: got.manifest.screen, side: got.manifest.side, id: got.manifest.id, from: got.manifest.host };
     },
     // the console's first output after going on: the end of the stages (times), on screen
-    output() { if (times.output === undefined && current) { times.output = performance.now() - t0; teleport.firstOutput(times); } },
+    output() { if (times.output === undefined && current) { times.output = performance.now(); teleport.firstOutput(times); } },   // (ms since the page was opened)
     // the worker's snapshot (host_snapshot): kept in the file, its parent the snapshot this run went on from (or its last)
     async save(s) {
       const w = waiting.shift(), ts = performance.now();
