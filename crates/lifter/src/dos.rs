@@ -139,7 +139,13 @@ impl Image {
             if inside(t) { continue; }
             let Some(sec) = img.sections.iter().find(|(a, d, _)| t >= *a + 2 && t < *a + d.len() as u64) else { continue };
             let o = (t - sec.0) as usize;
-            let padded = (sec.1[o - 2] == 0x87 && sec.1[o - 1] == 0xDB) || matches!(sec.1[o - 1], 0x90 | 0xC3 | 0xCF | 0xCB);
+            // (or right after a jump or a return found in that code: a routine the program reaches only through a pointer
+            // it stores, `mov [hook], offset routine`, Daggerfall's 0x258864 after a `jmp short`)
+            let after_jump = hard.range(..t).next_back().is_some_and(|(&s, &e)| e == t && s >= sec.0 && {
+                let i = iced_x86::Decoder::with_ip(32, &sec.1[(s - sec.0) as usize..], s, iced_x86::DecoderOptions::NONE).decode();
+                matches!(i.flow_control(), iced_x86::FlowControl::UnconditionalBranch | iced_x86::FlowControl::Return | iced_x86::FlowControl::IndirectBranch)
+            });
+            let padded = after_jump || (sec.1[o - 2] == 0x87 && sec.1[o - 1] == 0xDB) || matches!(sec.1[o - 1], 0x90 | 0xC3 | 0xCF | 0xCB);
             if padded && decodes_to_return(&sec.1[o..], t) { code_in_data.push(t); }
         }
         img.code_in_data(&code_in_data);
