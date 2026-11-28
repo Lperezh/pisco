@@ -68,7 +68,7 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
 | Main menu, keyboard, in Chrome | yes (headless Chrome, WebGPU page): S starts a new game |
 | Character creation | yes, all of it, in Node and in Chrome (the same session, the same frames) |
 | The first dungeon | Privateer's Hold: lit and textured walls, floor, the HUD and compass; walking and turning. Node and Chrome match the DOSBox oracle |
-| Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's, the dungeon's), and the dungeon's FM music through the lifted HMI MIDI driver into an OPL3. The intro and main menu play no music, as on DOSBox |
+| Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's, the dungeon's), and the dungeon's FM music through the lifted HMI MIDI driver into an OPL3, in Node and in Chrome (the same spectrogram). The intro and main menu play no music, as on DOSBox |
 
 A full run from the main menu to walking in the dungeon takes about 6 minutes in Node and about 8 in headless
 Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
