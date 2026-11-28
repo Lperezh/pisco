@@ -204,6 +204,34 @@ impl Image {
                 if v > s { self.patched.insert(v); } else { opcodes += 1; }
             }
         }
+        // and the fields with no fixup that hold a placeholder: a value (not an address in the image, not a small
+        // constant) that many instructions of this code hold, which the program writes over by its own reckoning
+        // (Daggerfall's texture-mapping spans: `mov dl, [eax+100000]` unrolled, the texture's address written in
+        // at a stride, 0x25c300)
+        let fixed_at: BTreeSet<u64> = self.dos_fixups.iter().map(|f| f.0).collect();
+        let mut fields: BTreeMap<u32, Vec<u64>> = BTreeMap::new();
+        for (&ip, _) in &seen {
+            let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
+            let mut dec = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
+            let i = dec.decode();
+            let co = dec.get_constant_offsets(&i);
+            let mut take = |off: usize, size: usize| if size == 4 {
+                let at = ip + off as u64;
+                if fixed_at.contains(&at) { return; }
+                let o = (at - a) as usize;
+                let v = u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+                fields.entry(v).or_default().push(at);
+            };
+            if co.has_displacement() { take(co.displacement_offset(), co.displacement_size()); }
+            if co.has_immediate() { take(co.immediate_offset(), co.immediate_size()); }
+        }
+        let (lo, hi) = (self.base, self.base + self.size);
+        for (v, ats) in &fields {
+            let v64 = u64::from(*v);
+            if ats.len() < 32 || v64 < 0x10000 || (v64 >= lo && v64 < hi) || *v >= 0xFFFF_0000 { continue; }
+            eprintln!("self-modifying code: placeholder 0x{v:x} in {} fields with no fixup", ats.len());
+            self.patched.extend(ats.iter().copied());
+        }
         // and a routine the program ends early by writing a return over one of its instructions (Daggerfall's unrolled
         // copy loops: `mov byte [ebx+routine], 0C3h`, a call, the byte put back): each instruction of the routine, up to
         // its own return, is checked for that return where it runs (main.rs; marked in `patched` with the top bit)
