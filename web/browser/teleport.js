@@ -21,7 +21,11 @@ const css = `.pisco-ui.tp{position:fixed;inset:0;background:#0b0b10e0;display:fl
 const POLL = 1000;
 
 export function startTeleport(s) {
-  const { q, device, host, turso, say } = s;
+  const { q, host, turso, say } = s;
+  // who holds the lease: this tab (two tabs of one browser are one device in the file's heads, two holders here)
+  const tabId = sessionStorage.getItem('pisco-tab') || [...crypto.getRandomValues(new Uint8Array(2))].map((x) => x.toString(16).padStart(2, '0')).join('');
+  sessionStorage.setItem('pisco-tab', tabId);
+  const device = `${s.device}.${tabId}`;
   document.head.append(el('style', { textContent: css }));
   let room = q.get('room'), overlay = null, away = false, state = 'none', polling = null, holder = false, handing = false;
   const roomDb = () => `room-${room}.db`, roomJson = () => `/state/room-${room}.json`, key = () => `machine:lease:${room}`;
@@ -41,7 +45,8 @@ export function startTeleport(s) {
     const u = new URL(location.href);
     for (const k of ['fresh', 'at', 'pull', 'push', 'snapshot_on', 'state_url', 'turso_token', 'autosave']) u.searchParams.delete(k);
     if (q.get('image')) u.searchParams.set('image', new URL(q.get('image'), location.href).href);
-    u.searchParams.set('room', room);
+    // (the machine in a file of its own there, pisco-<name>-<room>.db: a tab of this browser can open it beside this one)
+    u.searchParams.set('room', room); u.searchParams.set('state', `${q.get('state') || s.file.replace(/^pisco-|(\.[0-9a-f]{6})?\.db$/g, '')}-${room}`);
     if (turso) u.searchParams.set('at', snapshot); else u.searchParams.set('state_url', new URL(`/state/${roomDb()}`, location.href).href);
     return u.href;
   };
@@ -116,14 +121,14 @@ export function startTeleport(s) {
     },
     // its first output: the numbers on screen, and in the lease for the page it came from
     async firstOutput(times) {
-      if (!room) return;
-      const l = await read().catch(() => null), since = l?.click ? Date.now() - l.click : null, bytes = times.fetched?.bytes ?? l?.bytes ?? 0;
+      if (!room && !times.fetched) return;   // (a link to a fixed snapshot: its numbers too)
+      const l = room ? await read().catch(() => null) : null, since = l?.click ? Date.now() - l.click : null, bytes = times.fetched?.bytes ?? l?.bytes ?? 0;
       const stages = [times.fetched && `fetched ${(times.fetched.ms / 1000).toFixed(1)} s`, `opened ${(times.opened / 1000).toFixed(1)} s`, times.read !== undefined && `read ${(times.read / 1000).toFixed(1)} s`, `first output ${(times.output / 1000).toFixed(1)} s after the page began`].filter(Boolean).join(' · ');
       say(`teleported: ${MB(bytes)}${since !== null ? `, ${(since / 1000).toFixed(1)} s from the click` : ''}: ${stages}`);
       const toast = el('div', { className: 'pisco-ui toast' }, el('b', { textContent: `${MB(bytes)} · ${((since ?? times.output) / 1000).toFixed(1)} s` }), el('br'),
         el('span', { textContent: `${since !== null ? 'from the click there to the first output here' : 'from loading to the first output'} · ${stages}` }));
       document.body.append(toast); setTimeout(() => toast.remove(), 12000);
-      if (since !== null) await update(() => ({ arrived: since, bytes })).catch(() => {});
+      if (room && since !== null) await update(() => ({ arrived: since, bytes })).catch(() => {});
     },
     // after each snapshot of the holder: the room's state follows
     async saved() { if (room && holder && !away && !turso) await put().catch((e) => say(`teleport: ${e.message}`, 'warn')); },

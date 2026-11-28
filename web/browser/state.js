@@ -100,7 +100,8 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
   times.opened = performance.now() - t;
   // the file whole, as one SQLite file: its log written into it, then read while the database is closed
   const checkpoint = () => (turso ? db.checkpoint() : db.exec('PRAGMA wal_checkpoint(TRUNCATE)'));
-  const whole = async () => { await checkpoint(); await db.close(); try { return await bytesOf(); } finally { db = await connect(); afs = await open(db); } };
+  let closing = Promise.resolve();   // (one at a time: the file is closed while it is read)
+  const whole = () => (closing = closing.catch(() => {}).then(async () => { await checkpoint(); await db.close(); try { return await bytesOf(); } finally { db = await connect(); afs = await open(db); } }));
   const plain = async () => (turso ? plainBytes(await whole()) : whole());
   const cloudPush = async () => { const b = (await db.stats()).networkSentBytes; await db.push(); return (await db.stats()).networkSentBytes - b; };
   const reload = (params) => { const u = new URL(location.href); for (const k of ['fresh', 'at', 'pull', 'push', 'snapshot_on', 'state_url']) u.searchParams.delete(k); for (const [k, v] of Object.entries(params)) if (v === null) u.searchParams.delete(k); else u.searchParams.set(k, v); location.href = u.href; };
@@ -174,7 +175,7 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
       button('Push', () => push(), '', 'to the server (tools/serve.mjs --states): Node goes on from it there'), button('Pull', async () => reload({ pull: '1' }), '', "the server's file in place of this one"),
       button('Download', download), button('Open…', async () => openFile(), '', 'or drop a .db file on the page'),
       ...(turso ? [button('Push to Turso', async () => say(`pushed to ${turso}: ${MB(await cloudPush())}`)), button('Pull from Turso', async () => { const n = (await listBranches(afs)).length; await db.pull(); await draw(); say(`pulled from ${turso}: ${(await listBranches(afs)).length} branches (${n} before)`); })] : [])));
-    if (teleport) panel.append(teleport.card());
+    const card = teleport?.card(); if (card) panel.append(card);
     msg = el('div', { className: 'msg', textContent: lastMsg }); panel.append(msg);
     timeline?.update(list, branches, current);
   }

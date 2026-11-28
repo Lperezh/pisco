@@ -356,7 +356,7 @@ else {
   // the memory: a machine's as large as its RAM (SW_MEMORY, MiB; 256 by default) and the runtime's own heap, or a
   // snapshot's; other apps up to 4 GiB. A phone may refuse a large maximum: the largest it gives, down to what is needed
   const need = machine ? Math.max(((+env.SW_MEMORY || 256) + 256) * 16, restore?.pages || 0) : 1024;
-  const made = sharedMemory(1024, machine ? [need, Math.ceil(need * 1.5 / 1024) * 1024, 65536].filter((w) => w >= need) : [65536, 32768, 16384]);
+  const made = sharedMemory(1024, machine ? [need, Math.ceil(need * 1.5 / 1024) * 1024] : [65536, 32768, 16384]);
   memory = made.memory;
   console.log(`memory: shared, up to ${made.maximum >> 4} MiB${made.refused.length ? ` (refused: ${made.refused.join('; ')})` : ''}`);
   boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side };
