@@ -452,6 +452,9 @@ What S0 makes possible, as a user meets it: a machine left in one place is opene
   (this page goes on from its own last snapshot on a branch of its own). Without `&turso` the file and a small lease
   record are the server's (`/state/room-<id>.db`, `/state/room-<id>.json`); with `&turso=<a sync server's URL>` they
   are the replica and its key-value store.
+- **A link to a fixed snapshot**: `?image=<the image>&state_url=<a state file's URL>` fetches that file and goes on
+  from it on any device, every time it is opened (a reload goes on from where the page got to). `tools/serve.mjs --home
+  <that link>` sends `/` there, for a preview whose sign-in comes back to `/`.
 - **Autosave**: a snapshot every `&autosave=<seconds>` (default 15) while the page is seen, and one when it is
   hidden, so a tab closed and opened again goes on. Only changed chunks are written: 26 to 45 of 380 for the demo
   image, 0.3 to 0.5 s.
