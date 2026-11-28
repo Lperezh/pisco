@@ -49,31 +49,45 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
 - **Calls that are jumps.** The span loop "calls" a sentinel whose code discards the call's return address and the
   loop's pushes, and then returns from the loop's function. When a callee returns somewhere else and this call's
   frame is gone from the stack, the lifted caller returns too.
+- **Drivers loaded at run time:** HMI's sound drivers are lifted with the program and found by their bytes when
+  they are far-called (see "Sound").
 - **The DOS runtime:**
   - **DPMI:** CauseWay's own functions 0xFF26 and 0xFF30 are not answered; the game goes on without them.
   - **Divide errors** go to the game's DPMI exception handler.
   - **Hardware:** the 8253 timer at the rate the game sets, a keyboard (scan codes, including E0-prefixed ones),
-    an int 33h mouse (the motion counters the game reads), and VGA mode 13h, presented at 640x400.
+    an int 33h mouse (the motion counters the game reads), VGA mode 13h, presented at 640x400, and a Sound
+    Blaster.
 
 ## Status
 
 | Milestone | |
 |---|---|
 | Downloaded | yes (Steam) |
-| Loads and lifts | yes: 4246 functions, 1059 entries into code in the data object |
+| Loads and lifts | yes: about 6300 functions with the HMI drivers, 1059 entries into code in the data object |
 | Intro | the Bethesda logo, the Daggerfall logo, the main menu |
 | Main menu, keyboard, in Chrome | yes (headless Chrome, WebGPU page): S starts a new game |
-| Character creation | yes, all of it, in Node |
-| The first dungeon | the HUD, the compass, turning and walking. The 3D view is still mostly black (see below) |
-| Sound | not yet |
+| Character creation | yes, all of it, in Node and in Chrome (the same session, the same frames) |
+| The first dungeon | Privateer's Hold: lit and textured walls, floor, the HUD and compass; walking and turning. Node and Chrome match the DOSBox oracle |
+| Sound | digital effects through the lifted HMI Sound Blaster driver (the intro's). No music yet (FM synthesis) |
+
+A full run from the main menu to walking in the dungeon takes about 6 minutes in Node and about 8 in headless
+Chrome, at 60 frames a second on the virtual clock (`SW_CLOCK=16667`).
 
 ## Sound
 
-Daggerfall plays sound through HMI's SOS. `HMIDRV.386` holds a driver for each card, and the game loads the one
-`HMISET.CFG` names, then calls into it. That code is not in `FALL.EXE`, so a static lift does not have it. The way
-forward is to lift the driver file too, as a second image at the address the game loads it, or to answer SOS's
-calls in the runtime with the Sound Blaster `rt/dos/sb.c` already emulates. Until then the run folder says "no
-digital device, no MIDI device", and the game runs silent.
+Daggerfall plays sound through HMI's SOS. `HMIDRV.386` (digital) and `HMIMDRV.386` (music) each hold a driver for
+every card. The game reads the one `HMISET.CFG` names into memory of its own, makes a selector for it, and
+far-calls it. That code is not in `FALL.EXE`, so the lifter lifts every driver in those files with the program,
+108 of them, each at a home address after the image (`crates/lifter/src/dos.rs`, `hmi_drivers`). A driver's data
+is read through DS, whose base is where the game loaded it. A far call to a selector whose base is not 0 finds the
+driver by its first 64 bytes and runs the lifted one (`rt/dos/blob.c`). Its interrupt handler is found the same way.
+
+The Sound Blaster (`rt/dos/sb.c`) is a DSP 2.01 at 220h, IRQ 5, DMA 1, what Steam's `HMISET.CFG` names. It does
+8-bit single-cycle and auto-init DMA, the time constant, the speaker, and the IRQ a block's end raises (and the
+one F2h forces), mixed at 48 kHz (`rt/mixer.c`). With `SOUND=steam`, `tools/daggerfall-dir.sh` keeps Steam's
+`HMISET.CFG`, and the intro's sound plays. Music needs an OPL2/OPL3 (the MIDI driver Steam picks drives the Sound
+Blaster's FM chip at 388h), which the runtime does not have yet: detection finds no chip, and the game plays no
+music.
 
 ## Licensing
 
