@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh sync: a machine's state file on several devices through a Turso sync server on this machine
 # (out/tools/tursodb --sync-server: tools/setup-turso.sh; docs/research/state-sync.md). On a fresh database:
-# tests/sync.mjs (two replicas in Node: what a push carries, two branches from one snapshot, an S0 file imported);
+# tests/sync.mjs (two replicas in Node: what a push carries, two branches from one snapshot, an app's saves on both,
+# an S0 file imported);
 # then the test kernel (fixtures/microvm-hello) snapshotted by one device with SW_STATE_URL and gone on from by another
 # to its end, and a branch made from the same snapshot listed by the next run. Then the round trip a state must make
 # to stay portable: the server's state exported as one plain .db (tools/state.mjs export), read by SQLite and agentfs,

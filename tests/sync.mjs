@@ -5,7 +5,8 @@
 // 3 chunks, not the 64. Then A and B both go on from that snapshot, each changes other chunks, snapshots, pushes and
 // pulls (B, which does not hold the lease, is refused, then forks): both branches must be in both files, every chunk
 // of every snapshot as it was written, and the log whole. Then B takes the lease back, at A's newest snapshot.
-// Then an S0 file (written with AgentFS's own inode numbers) is imported into a replica. Prints what it measured.
+// Then an app's saves (S1) on both devices: a file saved on both, files saved on one. Then an S0 file (written with
+// AgentFS's own inode numbers) is imported into a replica. Prints what it measured.
 import fs from 'node:fs';
 const [dir, url] = process.argv.slice(2);
 const npm = process.env.PISCO_NPM || new URL('../out/npm/node_modules/', import.meta.url).href;
@@ -71,6 +72,17 @@ const back = await st.claimLease(B.afs, 'b');
 if (back.head !== sa || (await st.whereNow(B.afs)) !== sa) fail(`B took the lease back at ${back.head}, not at A's newest ${sa}`);
 console.log(`the lease: B, told the machine moved to a, forked; then took it back, at a's ${sa}`);
 console.log(`two devices from ${s2}: both branches (${sa} by a, ${sb} by b) in both files, every chunk as written, the log whole`);
+
+// ---- an app's saves (S1) on both devices: one file saved on both is one row, the last push's; the others all kept ----
+const e = new TextEncoder(), saved = async (X) => (await st.readSaves(X.afs, 'game')).map((f) => `${f.name}=${new TextDecoder().decode(f.data)}`).join(' ');
+await st.writeSave(A.afs, 'game', 'pls/runs.txt', e.encode('1'), 'test a'); await A.db.push(); await B.db.pull();
+if ((await saved(B)) !== 'pls/runs.txt=1') fail(`B's saves after A's first: ${await saved(B)}`);
+await st.writeSave(A.afs, 'game', 'pls/runs.txt', e.encode('2'), 'test a'); await st.writeSave(A.afs, 'game', 'pls/notes/a.txt', e.encode('a'), 'test a');
+await st.writeSave(B.afs, 'game', 'pls/runs.txt', e.encode('3'), 'test b'); await st.writeSave(B.afs, 'game', 'game/b.txt', e.encode('b'), 'test b');
+await A.db.push(); await B.db.pull(); await B.db.push(); await A.db.pull();
+const want = 'game/b.txt=b pls/notes/a.txt=a pls/runs.txt=3';
+for (const X of [A, B]) if ((await saved(X)) !== want) fail(`${X.device}'s saves: ${await saved(X)}, not ${want}`);
+console.log(`an app's saves on both devices: ${want} in both files (runs.txt saved on both: the last push's)`);
 
 // ---- an S0 file, its inodes numbered by AgentFS, into a replica ----
 const old = await AgentFS.open({ path: `${dir}/s0.db` }), s0 = '20261128T000000-5005e0', z = (b) => new Response(new Blob([b]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();

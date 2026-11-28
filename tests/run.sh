@@ -58,8 +58,9 @@
 #   sync     tests/sync.sh: a machine's state file on several devices, each a replica of one database on a Turso sync
 #            server of this machine (out/tools/tursodb: tools/setup-turso.sh; skipped without it). Two replicas in
 #            Node: a second snapshot's push carries only its changed chunks; two devices going on from one snapshot
-#            make two branches, both in both files, every chunk as written; an S0 file is imported. The test kernel
-#            snapshotted by one device and gone on from by another to its end; the page's replica in headless Chrome
+#            make two branches, both in both files, every chunk as written; an app's saves made on both are in both;
+#            an S0 file is imported. The test kernel snapshotted by one device and gone on from by another to its end;
+#            the page's replica in headless Chrome
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
