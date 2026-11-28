@@ -172,10 +172,17 @@ warm-up run:
 | `xsetroot` 200 times (a process start and a few requests each) | 3.6 s | 5.3 s |
 
 Lifted, the desktop is 1.3 to 1.5 times faster on what runs in a program (xterm's start and its scroll: xterm, Xlib
-and Xorg drawing text through pixman), and 1.5 times slower on starting processes. Without an X server the process
+and Xorg drawing text through pixman), and was 1.5 times slower on starting processes (no longer, below). Without an X server the process
 start is closer: `xsetroot` failing to connect, 50 times, 1.2 to 1.4 s on arm64 against 1.6 to 2.3 s lifted;
-`/bin/true` 50 times, 0.43 to 0.51 s against 0.71 to 0.77 s. What a lifted process pays more at its start is not
-known yet (each new address space looks its programs up again: `programs_forget`).
+`/bin/true` 50 times, 0.43 to 0.51 s against 0.71 to 0.77 s.
+
+Measured again later (`starts.sh` in a container with no display, 100 starts a batch, `prof.mjs` profiling the
+kernel's worker meanwhile, a lift compiling on the same machine), the process start is no longer slower lifted:
+`/bin/true` 100 times, 0.41 to 0.68 s lifted against 0.57 to 1.08 s on arm64; `xsetroot` (failing to connect,
+ten libraries to link) 100 times, 0.62 to 0.86 s against 0.93 to 1.43 s. Of a lifted `xsetroot` start, 43 % is lifted
+code, two thirds of it musl's dynamic linker (`gnu_lookup_filtered`, `find_sym`, `do_relocs`: the symbol lookups),
+29 % the kernel, 10 % PISCO's runtime (`mmu_read`, `run_from`, `rt_call`) and 5 % the kernel's `kw_user_addr`,
+which fills PISCO's TLB again in each new address space.
 
 **The fonts.** With all of Alpine's bitmap fonts, lifted Xorg answers xterm's `X_OpenFont` with BadAlloc. The
 runtime's log of the files Xorg opens shows which: after `nil2` and `6x13B` (which load), `12x13ja`, the font xterm
