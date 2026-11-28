@@ -1,17 +1,22 @@
 ---
-title: Continue anywhere: open the file and go on
+title: Teleport a running Linux, and back in time
 ---
-A machine's state file is now something a person can carry. The page's panel says what the file is (app, image, size,
-its snapshots as a tree) and what this run did, takes a file dropped on the page after saying what it is, and makes a
-link, with its QR code, that opened in another browser fetches the file and goes on from the same snapshot. In a
-terminal, `pisco run <image> --state <file>` goes on from it and `pisco state <file>` lists its snapshots.
+A machine's state file is now something a person can carry. In the page, **Teleport** snapshots the running Linux,
+pushes the change and shows a QR code; the browser that opens it goes on from the same frame and says how many bytes
+and seconds that took, while the first tab says where the machine went, with "take back" and "fork here". A timeline
+along the bottom scrubs through the snapshots, showing the screen of each, and goes back to any of them; "fork into a
+new tab" makes two machines that grow apart. In a terminal, `pisco run <image> --state <file or URL>` goes on from
+the same file.
 
-- **A tree of snapshots**: each snapshot's parent is the one its run went on from, so going back and taking another
-  makes a branch; a run that boots starts a new root.
-- **Checked end to end**: `tests/run.sh continue` boots Linux in headless Chrome, snapshots a shell, goes on from OPFS
-  after Chrome starts again, goes on in Node from the pushed file, and back in the page from Node's snapshot.
-- **What a deployment needs**: a static host with HTTPS for the page and the image, and a store for state files
-  (signed URLs, or Turso's cloud). A phone reaches the link only over HTTPS: shared memory needs a secure context.
+- **Autosave**: a snapshot every few seconds while the tab is seen and when it is hidden, so a tab closed and opened
+  again goes on; only changed chunks are written (26 to 45 of 380 for the demo image).
+- **The panel** says what the file is (app, image, size), its snapshots as a tree and its branches, and takes a `.db`
+  dropped on the page after saying what it is; a file of another image is refused.
+- **What the browser must have** (a secure context, isolation, shared memory, JSPI) is said plainly, and the
+  machine's memory asks for its RAM rather than 4 GiB. A service worker adds the isolation headers when a proxy
+  drops them.
+- **Checked**: `tests/run.sh continue` boots Linux in headless Chrome, goes on from OPFS after Chrome starts again,
+  in Node from the pushed file, and in the page again from Node's snapshot.
 
-Still missing: a real store behind the share link (the development server stands in for it), and the link checked on
-a phone.
+Still missing: the receiving page under 3 s (its 92 MB module is fetched and compiled first), and the phone leg on a
+real phone.
