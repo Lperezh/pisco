@@ -14,6 +14,7 @@ that the app is an operating system's kernel and the programs it runs: Linux 6.1
 | `kernel` | string | yes | the kernel the machine boots: an ELF on the drive (`/vmlinux`) |
 | `initrd` | string | no | the kernel's initramfs, on the drive (`/initramfs.cpio`) |
 | `cmdline` | string | no | the kernel's command line |
+| `memory` | integer | no | the machine's RAM in MiB, 32 to 3072 (default 256) |
 
 ## The drive
 
@@ -27,4 +28,7 @@ An app that may use the machine's network device says `[permissions] network = t
 
 What `pisco` does for this base is its own: `[hints.pisco] programs` and `modules` (programs compiled ahead of time
 into the kernel's module, or into modules of their own), lifting a program when it first runs, the disk
-(`SW_DISK`), how the network is given (`SW_NET`). [docs/linux.md](../../linux.md) describes them.
+(`SW_DISK`), how the network is given (`SW_NET`), and a running machine's state as one file: an AgentFS database the
+run goes on from (`SW_STATE`; `pisco run <image> --state <file | a sync server's URL>`, with `--at <snapshot id>` for another snapshot than
+the last and `--fresh` to boot; `pisco state <file>` lists its snapshots; in the page, `&state_url=<a file's URL>`).
+[docs/linux.md](../../linux.md) describes them.

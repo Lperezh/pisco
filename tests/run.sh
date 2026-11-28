@@ -52,6 +52,15 @@
 #   net      the Linux app with a network (SW_NET=1: virtio's network device, unkernel's network stack in Node), when
 #            out/linux is built: typed into, the shell gets a DHCP lease, looks a name up and fetches a page from a web
 #            server on this machine's loopback (the guest's gateway, 10.0.2.2)
+#   continue tests/continue.sh: one machine's state file between the page and Node (docs/linux.md#continue-anywhere):
+#            in headless Chrome the page boots Linux, snapshots a shell into OPFS and pushes it to the server; Chrome
+#            again goes on from OPFS; Node goes on from the server's file and snapshots again; the page pulls that and
+#            goes on. Skipped without the Linux image, google-chrome or the AgentFS SDK
+#   sync     tests/sync.sh: a machine's state file on several devices, each a replica of one database on a Turso sync
+#            server of this machine (out/tools/tursodb: tools/setup-turso.sh; skipped without it). Two replicas in
+#            Node: a second snapshot's push carries only its changed chunks; two devices going on from one snapshot
+#            make two branches, both in both files, every chunk as written; an S0 file is imported. The test kernel
+#            snapshotted by one device and gone on from by another to its end; the page's replica in headless Chrome
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
@@ -426,7 +435,10 @@ for s in ${*:-build layout spec store node bench win32 linux microvm avx ffp glf
   microvm) if command -v gcc > /dev/null && [ "$(uname -m)" = x86_64 ]; then step microvm microvm; else echo "skip  microvm: it needs gcc for x86-64 (fixtures/microvm-hello/build.sh)"; fi ;;
   kernel) if [ -f out/linux/vmlinux ]; then LINES_SHOWN=2 step kernel kernel; else echo "skip  kernel: out/linux is not built (tools/build-linux.sh)"; fi ;;
   net)    if [ -f out/linux/vmlinux ]; then LINES_SHOWN=3 step net net; else echo "skip  net: out/linux is not built (tools/build-linux.sh)"; fi ;;
+  sync)   if [ ! -f out/npm/node_modules/@tursodatabase/sync/dist/promise.js ]; then echo "skip  sync: no Turso sync SDK in out/npm (tools/setup-agentfs.sh)"
+          elif [ -x out/tools/tursodb ]; then LINES_SHOWN=6 step sync tests/sync.sh; else echo "skip  sync: no local sync server out/tools/tursodb (tools/setup-turso.sh)"; fi ;;
   snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=2 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
+  continue) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ] && [ -f out/images/linux/index.json ] && command -v google-chrome > /dev/null; then LINES_SHOWN=4 step continue tests/continue.sh; else echo "skip  continue: it needs the AgentFS SDK (tools/setup-agentfs.sh), the Linux image (pisco build recipes/linux) and google-chrome"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

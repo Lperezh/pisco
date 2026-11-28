@@ -8,15 +8,36 @@
 // is saved as <dir>/<name>.png.
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
 // file layers stacked, below /files/<n>/c/ (with ?stat and ?list as for a folder).
+// With --home <path>, GET / is sent there (a preview behind a sign-in comes back to /: the link it was opened with).
 // With --states <dir>, /state/<name> is a machine's state file there (web/state.mjs): GET it, PUT it (the page pushes
 // the state it keeps in OPFS, and pulls one Node made: a stand-in for Turso's cloud). /npm/ is out/npm (the AgentFS SDK
 // bundled for the page: docs/linux.md, snapshots).
+// With --sync <url>, /sync/<path> is proxied to that Turso sync server's <url>/<path> (a database in Turso's cloud,
+// libsql:// or https://, with SW_STATE_TOKEN sent as its auth token: the token stays on this server), so the page and
+// Node reach it at <this server>/sync, on the same port as the page. With --sync <file.db> or --sync <dir>/, this server
+// starts one itself, out/tools/tursodb --sync-server on a port of its own (tools/setup-turso.sh): one database, or one
+// for each name below <dir>, at /sync/db/<name> (docs/research/state-sync.md).
 import { isImageDir, openImageDir } from '../web/image.mjs';
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process';
+import http from 'node:http'; import https from 'node:https'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process';
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
+const hoi = argv.indexOf('--home'); const home = hoi >= 0 ? argv.splice(hoi, 2)[1] : null;   // (GET / goes there: a preview's sign-in comes back to /)
 const sti = argv.indexOf('--states'); const statesDir = sti >= 0 ? path.resolve(argv.splice(sti, 2)[1]) : null;
+const syi = argv.indexOf('--sync'); const syncArg = syi >= 0 ? argv.splice(syi, 2)[1] : null;
+let syncUp = null;   // the sync server's URL, which /sync/ goes to
+if (syncArg && /^(https?|libsql):\/\//.test(syncArg)) syncUp = new URL(syncArg.replace(/^libsql:/, 'https:'));
+else if (syncArg) {
+  const tursodb = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/tools/tursodb'), port = 20000 + Math.floor(Math.random() * 20000);
+  const dir = syncArg.endsWith('/') || (fs.existsSync(syncArg) && fs.statSync(syncArg).isDirectory());
+  if (dir) fs.mkdirSync(syncArg, { recursive: true });
+  const t = spawn(tursodb, ['--sync-server', `127.0.0.1:${port}`, ...(dir ? ['--sync-dir', path.resolve(syncArg)] : [path.resolve(syncArg)])], { stdio: ['ignore', 'ignore', 'inherit'] });
+  t.on('exit', (c) => { console.log(`serve: the sync server ended (${c})`); process.exit(1); });
+  process.on('exit', () => t.kill());
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
+  syncUp = new URL(`http://127.0.0.1:${port}/`);
+  console.log(`serve: a sync server for ${syncArg} at /sync${dir ? '/db/<name>' : ''} (tursodb on port ${port})`);
+}
 const npmDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/npm');
 const [port, root, ...extra] = argv;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wgsl': 'text/plain' };
@@ -77,11 +98,44 @@ function saveShot(meta, body) {
   return `saved as ${path.relative(process.cwd(), file)}`;
 }
 
+// An image's blob is named by its sha256, so it never changes: it is served to be kept (immutable, its digest as
+// its ETag), a module as application/wasm (so the page compiles it as it arrives, and Chrome keeps the compiled code:
+// WebAssembly.compileStreaming), and compressed when the browser takes it: brotli (quality 9), else gzip, each made
+// once into out/serve-cache/<sha256>.br|.gz.
+const zcache = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/serve-cache'), compressing = new Map();
+function compressedBlob(file, digest, br) {
+  const out = path.join(zcache, `${digest}.${br ? 'br' : 'gz'}`);
+  if (fs.existsSync(out)) return Promise.resolve(out);
+  if (!compressing.has(out)) compressing.set(out, new Promise((resolve, reject) => {
+    fs.mkdirSync(zcache, { recursive: true }); const t0 = Date.now(), size = fs.statSync(file).size, tmp = `${out}.${process.pid}.part`;
+    const z = br ? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: size } }) : zlib.createGzip({ level: 9 });
+    fs.createReadStream(file).pipe(z).pipe(fs.createWriteStream(tmp)).on('error', reject).on('finish', () => {
+      fs.renameSync(tmp, out); console.log(`serve: blob ${digest.slice(0, 12)} compressed (${br ? 'brotli' : 'gzip'}): ${size} -> ${fs.statSync(out).size} bytes in ${((Date.now() - t0) / 1000).toFixed(1)} s`); resolve(out);
+    });
+  }));
+  return compressing.get(out);
+}
+function serveBlob(req, res, file, head) {
+  fs.stat(file, async (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
+    const digest = path.basename(file), magic = Buffer.alloc(4), fd = fs.openSync(file, 'r'); fs.readSync(fd, magic, 0, 4, 0); fs.closeSync(fd);
+    const h = { ...head, 'Content-Type': magic.equals(Buffer.from('\0asm', 'latin1')) ? 'application/wasm' : 'application/octet-stream',
+      'Cache-Control': 'public, max-age=31536000, immutable', ETag: `"${digest}"`, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === h.ETag) { res.writeHead(304, h).end(); return; }
+    const accept = req.headers['accept-encoding'] || '', br = /\bbr\b/.test(accept), gz = /\bgzip\b/.test(accept);
+    let send = file;
+    if (st.size >= 65536 && (br || gz)) { try { send = await compressedBlob(file, digest, br); h['Content-Encoding'] = br ? 'br' : 'gzip'; } catch (e) { console.error(`serve: ${e.message}`); } }
+    res.writeHead(200, { ...h, 'Content-Length': fs.statSync(send).size });
+    if (req.method === 'HEAD') res.end(); else fs.createReadStream(send).pipe(res);
+  });
+}
+
 const images = new Map(); // n -> the image in extra dir n (null: a plain folder)
 const imageOf = (n) => { if (!images.has(n)) images.set(n, isImageDir(extra[n]).then((is) => (is ? openImageDir(extra[n], { wasm: false }) : null))); return images.get(n); };
 http.createServer(async (req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname), base = root;
   const head = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Type': 'text/plain' };
+  if (home && p === '/' && (req.method === 'GET' || req.method === 'HEAD')) { res.writeHead(302, { ...head, Location: home }).end(); return; }
   if (req.method === 'POST' && p.startsWith('/capture/')) {
     const parts = []; req.on('data', (d) => parts.push(d));
     req.on('end', async () => {
@@ -94,6 +148,15 @@ http.createServer(async (req, res) => {
       else if (p === '/capture/end') reply = await captureEnd();
       res.writeHead(200, head).end(reply);
     });
+    return;
+  }
+  if (syncUp && (p === '/sync' || p.startsWith('/sync/'))) {   // (as it is, streamed both ways: a pull may wait long)
+    const url = new URL(syncUp.pathname.replace(/\/$/, '') + req.url.slice('/sync'.length), syncUp), headers = { ...req.headers, host: syncUp.host };
+    delete headers.origin; delete headers.referer; delete headers.cookie;
+    if (process.env.SW_STATE_TOKEN && !headers.authorization) headers.authorization = `Bearer ${process.env.SW_STATE_TOKEN}`;
+    const up = (url.protocol === 'https:' ? https : http).request(url, { method: req.method, headers }, (r) => { res.writeHead(r.statusCode, { ...r.headers, ...head, 'Cross-Origin-Resource-Policy': 'cross-origin', 'Content-Type': r.headers['content-type'] || 'application/octet-stream' }); r.pipe(res); });
+    up.on('error', (e) => { if (!res.headersSent) res.writeHead(502, head); res.end(`sync: ${e.message}`); });
+    req.pipe(up);
     return;
   }
   const st = p.match(/^\/state\/([A-Za-z0-9_.-]{1,64})$/);
@@ -133,6 +196,7 @@ http.createServer(async (req, res) => {
   if (query === '?link') { fs.readlink(file, (err, t) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(t); }); return; }
   if (query === '?exec') { fs.stat(file, (err, st) => res.writeHead(200, head).end(err || st.isDirectory() ? '-1' : st.mode & 0o100 ? '1' : '0')); return; }
   if (query === '?list') { fs.readdir(file, { withFileTypes: true }, (err, es) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(es.map((e) => e.name + (e.isDirectory() ? '/' : '') + '\n').join('')); }); return; }
+  if (/\/blobs\/sha256\/[0-9a-f]{64}$/.test(file)) { serveBlob(req, res, file, head); return; }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
     res.writeHead(200, { ...head, 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size });

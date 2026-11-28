@@ -77,8 +77,8 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 |---|---|---|
 | `SW_ARGV0` | process | the first argument of the program an execve starts |
 | `SW_AUDIO_WAV` | debug | write what the mixer mixes to this WAV file |
-| `SW_AUTOSAVE` | run | Node, with SW_STATE: a snapshot every this many seconds while the machine runs, kept as an autosave (the page: `&autosave=`) |
-| `SW_AUTOSAVE_KEEP` | run | Node, with SW_AUTOSAVE: how many autosaves stay (default 3; older ones and the chunks only they held go; the page: `&autosave_keep=`) |
+| `SW_AUTOSAVE` | run | Node, with SW_STATE: a snapshot every this many seconds while the machine runs, kept as an autosave (the page: `&autosave=`, 15 by default there) |
+| `SW_AUTOSAVE_KEEP` | run | Node, with SW_AUTOSAVE: how many autosaves stay (default 30; older ones and the chunks only they held go; the page: `&autosave_keep=`) |
 | `SW_BREAK` | debug | with a lift traced by pc: the registers when the block at this address is entered |
 | `SW_CALL_STATS` | debug | count every import's calls |
 | `SW_CLOCK` | run | the virtual clock: microseconds a presented frame (a run is then the same every time) |
@@ -105,7 +105,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_INITRD` | config | the machine: the kernel's initramfs, from `run.initrd` |
 | `SW_KEYS` | run | a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock |
 | `SW_MAX_FRAMES` | run | PS5: end the run after this many flips |
-| `SW_MEMORY` | run | the machine: its memory |
+| `SW_MEMORY` | config | the machine: its RAM in MiB (default 256), from `run.memory`; a run may set it too |
 | `SW_NET` | run | the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine's sockets) |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame |
@@ -118,12 +118,14 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
-| `SW_SNAPSHOT_AT` | run | Node, with SW_STATE: the snapshot to go on from, by its id (default: the last) |
+| `SW_SNAPSHOT_AT` | run | Node, with SW_STATE: the snapshot to go on from, by its id (default: the newest branch's; a run lists the branches when there are several) |
 | `SW_SNAPSHOT_CHUNK` | run | the machine, with SW_STATE: the size of a snapshot's chunks in KiB, a power of two from 4 to 64 (default 16) |
 | `SW_SNAPSHOT_ON` | run | Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run |
-| `SW_STATE` | run | Node: the machine's state file, an AgentFS database (web/state.mjs): the run goes on from its last snapshot, and Ctrl-] takes one |
+| `SW_STATE` | run | Node: the machine's state file, an AgentFS database (web/state.mjs): the run takes the machine's lease and goes on from where it is (the lease's head, or the newest branch), and Ctrl-] takes a snapshot; a sync server's URL instead: a replica of it in this machine's cache, as with SW_STATE_URL |
+| `SW_STATE_DEVICE` | run | Node, with SW_STATE: this device's name in the file (its head, machine:head:<device>; default: this machine's name and a hash of the file's path) |
+| `SW_STATE_FORK` | run | Node, with SW_STATE: `1`, go on from this device's own head on a branch of its own, leaving the machine's lease where it is |
 | `SW_STATE_TOKEN` | run | Node, with SW_STATE_URL: its auth token |
-| `SW_STATE_URL` | run | Node, with SW_STATE: a database in Turso's cloud the file is a replica of (pulled first, pushed after each snapshot) |
+| `SW_STATE_URL` | run | Node, with SW_STATE: a database on a Turso sync server (Turso's cloud, or tools/setup-turso.sh's) the file is a replica of: pulled first, pushed after each snapshot; a file that is not a replica yet is imported into one |
 | `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |
 | `SW_TRACE` | debug | trace system calls, the machine's events, side modules |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |
