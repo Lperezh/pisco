@@ -367,7 +367,8 @@ else {
   memory = made.memory;
   console.log(`memory: shared, up to ${made.maximum >> 4} MiB${made.refused.length ? ` (refused: ${made.refused.join('; ')})` : ''}`);
   boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side };
-  for (let i = 0; i < POOL; i++) startPooled(i);
+  // (a machine's app runs on one CPU and starts no threads: no pool, whose workers cost memory: tens of MB a phone lacks)
+  if (image?.config.os !== 'microvm') for (let i = 0; i < POOL; i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, fetch(image.url + blobPath(digest)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
   const startProcess = (data) => {

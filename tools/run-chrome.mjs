@@ -15,7 +15,7 @@
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
 //   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter (a machine's
 //   console, rt/microvm-x64), or TYPE_AT seconds after the first line of the page's console that matches TYPE_ON=<regex>
-//   (default then 1), and then EVAL=<expression> evaluated in the page (a click, a file dropped); STATES=<folder> the
+//   (default then 1), and TYPE2 after TYPE2_AT (default 10); and then EVAL=<expression> evaluated in the page (a click, a file dropped); STATES=<folder> the
 //   server keeps machines' state files there (tools/serve.mjs --states, web/browser/state.js); END_ON=<regex> end (and
 //   take SCREENSHOT) when a line of the page's console matches it
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os';
@@ -84,6 +84,7 @@ ws.onopen = () => {
   send('Page.navigate', { url });
   if (process.env.KEYS) setTimeout(() => send('Runtime.evaluate', { expression: `window.swKeys && window.swKeys(${process.env.KEYS})` }), 3000);
   if (typing && !typeOn) setTimeout(type, +(process.env.TYPE_AT || 5) * 1000);
+  if (process.env.TYPE2) setTimeout(() => { for (const ch of process.env.TYPE2.replace(/\\n/g, '\n')) { const key = ch === '\n' ? 'Enter' : ch, text = ch === '\n' ? '\r' : ch; send('Input.dispatchKeyEvent', { type: 'keyDown', key, text }); send('Input.dispatchKeyEvent', { type: 'keyUp', key }); } }, +(process.env.TYPE2_AT || 10) * 1000);
   if (process.env.RELOAD_AT) setTimeout(async () => {
     console.log('reloading the page');
     if (capture) await fetch(`http://127.0.0.1:${port}/capture/mark`, { method: 'POST', body: JSON.stringify({ label: 'reload', time: Date.now() }) }).catch(() => {});
