@@ -45,6 +45,7 @@ const SW = {
   SW_SNAPSHOT_ON: ['run', 'Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run'],
   SW_SNAPSHOT_AT: ['run', 'Node, with SW_STATE: the snapshot to go on from, by its id (default: the last)'],
   SW_FRESH: ['run', 'Node, with SW_STATE: `1`, boot instead of going on from a snapshot'],
+  SW_9P: ['run', 'the machine, with a state file (Node\'s SW_STATE, the page\'s): this folder of the file (`/files`) shared with the guest, a virtio-9p device tagged `state` (9P2000.L; web/p9.mjs serves it)'],
   SW_STATE_URL: ['run', 'Node, with SW_STATE: a database in Turso\'s cloud the file is a replica of (pulled first, pushed after each snapshot)'],
   SW_STATE_TOKEN: ['run', 'Node, with SW_STATE_URL: its auth token'],
   SW_ROOT: ['run', 'Node: a folder of this machine as a Linux app\'s root (without an image); for pisco, the repository'],

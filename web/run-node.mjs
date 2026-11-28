@@ -7,7 +7,8 @@
 // SW_KEYS=<json> is a scripted keyboard ([[ms, code, keyCode, down], ...], times on the virtual clock, as tools/run-chrome.mjs);
 // SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file> (a machine): its state, an AgentFS database (web/state.mjs): the run
 // goes on from its last snapshot when it has one, and Ctrl-] in a terminal takes one before the run ends (SW_SNAPSHOT_ON=<text>: when
-// the console prints that text, a snapshot, then the end; SW_SNAPSHOT_AT=<id>: another snapshot than the last; SW_FRESH=1: boot). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
+// the console prints that text, a snapshot, then the end; SW_SNAPSHOT_AT=<id>: another snapshot than the last; SW_FRESH=1: boot; SW_9P=<folder>:
+// that folder of the file is the guest's too, a virtio-9p share, web/p9.mjs). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
 // The main thread only supervises: the app's threads (its main thread too) run in workers, so an exit
 // from any of them ends the process even while others are blocked.
@@ -21,6 +22,7 @@ import { createKernel, processImports } from './kernel.mjs';
 import { loadSide } from './side.mjs';
 import { programImage } from './lift.mjs';
 import { captureMemory, restoreMemory, saveSnapshot, loadSnapshot, noteRestore, useBuffer } from './state.mjs';
+import { createP9Server, shareRoot } from './p9.mjs';
 // the AgentFS SDK (npm agentfs-sdk, on Turso's engine): installed outside the repository by tools/setup-agentfs.sh.
 // With SW_STATE_URL (and SW_STATE_TOKEN), the file is a replica of a database in Turso's cloud: pulled first, pushed
 // after each snapshot (@tursodatabase/sync)
@@ -95,6 +97,12 @@ if (isMainThread) {
   // SW_STATE: the machine's state file (web/state.mjs). A snapshot in it is where the run goes on from
   const stateFile = process.env.SW_STATE || null, afs = stateFile ? await openState(stateFile) : null;
   let restore = null, machineWorker = null;
+  // SW_9P=<folder>: a folder of the state file shared with the guest (rt/microvm-x64/p9.c, web/p9.mjs), served on this
+  // thread while the machine's worker waits (p9Word: 0 waiting, 1 answered; then the answer's length)
+  if (env.SW_9P && env.SW_9P !== '0' && !afs) { say('SW_9P shares a folder of the state file: it needs SW_STATE'); process.exit(2); }
+  const p9 = env.SW_9P && env.SW_9P !== '0' ? createP9Server({ db: afs.getDatabase(), root: await shareRoot(afs, env.SW_9P), toBuffer: (u8) => Buffer.from(u8.buffer, u8.byteOffset, u8.length), log: say }) : null;
+  const p9Word = new Int32Array(new SharedArrayBuffer(8));
+  const p9Answer = (len) => { p9Word[1] = len; Atomics.store(p9Word, 0, 1); Atomics.notify(p9Word, 0); };
   const stopAfter = new Int32Array(new SharedArrayBuffer(4));   // 1: the machine waits after its snapshot, and the run ends once it is kept
   if (afs && process.env.SW_FRESH !== '1') {
     const got = await loadSnapshot(afs, process.env.SW_SNAPSHOT_AT || null, { log: say });
@@ -151,6 +159,8 @@ if (isMainThread) {
       if (m.snapshot) onSnapshot(m.snapshot);
       if (m.snapshotWanted) takeSnapshot(true);
       if (m.net !== undefined) startNetwork(m.net);
+      if (m.p9open) { if (!p9) { say('this machine has a 9P share (SW_9P when it booted): SW_9P=<folder> gives it one'); process.exit(2); } saving = saving.then(() => p9.open(memory, ...m.p9open)).catch((e) => say(`9p: ${e.message}`)); }
+      if (m.p9) saving = saving.then(() => p9.handle(memory, ...m.p9)).then(p9Answer, (e) => { say(`9p: ${e.stack || e}`); p9Answer(0); });
       if (m.frame) net?.send(m.frame);
       if (m.fork) startProcess({ module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: new Int32Array(new SharedArrayBuffer(4)).fill(1), args: [], env });
       if (m.exec) {
@@ -161,7 +171,7 @@ if (isMainThread) {
       }
     });
   };
-  startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start', restore, stopAfter, snapshotOn: afs ? process.env.SW_SNAPSHOT_ON || null : null });
+  startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start', restore, stopAfter, p9Word, snapshotOn: afs ? process.env.SW_SNAPSHOT_ON || null : null });
 } else {
   const { module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, side = null, pid = 1, mode = 'start', restore = null } = workerData;
   let snapshotOn = workerData.snapshotOn || null;
@@ -306,6 +316,14 @@ if (isMainThread) {
     // a machine's network (rt/microvm-x64/net.c): the main thread writes the frames for the guest there, and takes those it sends
     net_open: (ring) => parentPort.postMessage({ net: ring >>> 0 }),
     net_send: (frame, n) => { const b = new Uint8Array(memory.buffer, frame >>> 0, n >>> 0).slice(); parentPort.postMessage({ frame: b }, [b.buffer]); },
+    // a machine's 9P share (rt/microvm-x64/p9.c): each message answered by the main thread (web/p9.mjs), this worker waiting
+    p9_open: (fids, n, msize) => parentPort.postMessage({ p9open: [fids >>> 0, n >>> 0, msize >>> 0] }),
+    p9: (req, len, reply, cap) => {
+      const w = workerData.p9Word; Atomics.store(w, 0, 0);
+      parentPort.postMessage({ p9: [req >>> 0, len >>> 0, reply >>> 0, cap >>> 0] });
+      while (Atomics.load(w, 0) === 0) Atomics.wait(w, 0, 0);
+      return w[1];
+    },
     exit: (code) => exit(code),
     ...imageFiles,
   };
