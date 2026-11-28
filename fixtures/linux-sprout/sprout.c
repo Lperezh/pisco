@@ -7,8 +7,9 @@
 // grow apart.
 //
 // The console is a 16550 the kernel writes a byte at a time, so the output is small: the screen is a grid of
-// cells, and a frame writes only the cells that changed (about 30 bytes); every KEYFRAME frames it clears the
-// screen and writes every cell that is not blank (about 1 KB), so the last 4 KB of the console draw the whole screen.
+// cells, and a frame writes only the cells that changed (about 70 bytes); every KEYFRAME frames it clears the
+// screen and writes every cell that is not blank (about 1 KB), so the last 4 KB of the console draw the whole screen
+// (a host that goes on from a snapshot shows them first).
 //
 //   sprout                 the garden; its state from /tmp/sprout.state when that is there, kept there at the end
 //   sprout --bench <n>     <n> bytes to the console in lines of 64, and how fast they went
@@ -35,7 +36,7 @@
 #define DAY 240          // frames a day (a minute)
 #define DUSK 168         // the frame of a day night falls at
 #define FRAME_MS 250
-#define KEYFRAME 40
+#define KEYFRAME 20
 #define STATE "/tmp/sprout.state"
 
 typedef struct { int8_t x, y, on; } Tip;
@@ -100,8 +101,8 @@ static void grow(int i) {
 }
 static void tick(void) {
   uint64_t f = ++g.frame; unsigned d = (unsigned)(f % DAY);
-  if (d == 0) plant((int)(rnd(&g.rng) % W));   // a seed a day falls by itself
-  for (int i = 0; i < MAXP; i++) if (g.p[i].alive && (f + (uint64_t)i * 3) % (g.rain ? 2 : 8) == 0) grow(i);
+  if (d % (DAY / 2) == 0) plant((int)(rnd(&g.rng) % W));   // a seed falls by itself twice a day
+  for (int i = 0; i < MAXP; i++) if (g.p[i].alive && (f + (uint64_t)i * 3) % (g.rain ? 2 : 5) == 0) grow(i);
   if (g.rain) g.rain--;
   // the bee: a step a frame, towards nowhere in particular, in the air
   uint32_t r = rnd(&g.rng); int nx = g.bx + (int)(r % 3) - 1, ny = g.by + (int)((r >> 4) % 3) - 1;
@@ -170,13 +171,14 @@ int main(int argc, char **argv) {
   if (tty) { raw = old; raw.c_iflag &= ~(tcflag_t)(ICRNL | IXON | ISTRIP | INLCR | IGNCR); raw.c_lflag &= ~(tcflag_t)(ICANON | ECHO | ISIG | IEXTEN);
     raw.c_oflag &= ~(tcflag_t)OPOST; raw.c_cc[VMIN] = 0; raw.c_cc[VTIME] = 0; tcsetattr(0, TCSANOW, &raw); }
   draw(1);
-  uint64_t next = now_ms(CLOCK_MONOTONIC) + FRAME_MS; long frames = 0; int quit = 0;
+  uint64_t next = now_ms(CLOCK_MONOTONIC) + FRAME_MS; long frames = 0; int quit = 0, eof = 0;
   while (!quit && (!limit || frames < limit)) {
     uint64_t t = now_ms(CLOCK_MONOTONIC);
     if (t >= next) { tick(); frames++; next += FRAME_MS; if (next < t) next = t + FRAME_MS; draw(g.frame % KEYFRAME == 0); continue; }
-    struct pollfd pf = { 0, POLLIN, 0 };
-    if (poll(&pf, 1, (int)(next - t)) <= 0 || !(pf.revents & POLLIN)) continue;
+    struct pollfd pf = { 0, POLLIN, 0 };   // (keys, until the input ends: then only the clock)
+    if (poll(&pf, eof ? 0 : 1, (int)(next - t)) <= 0 || !(pf.revents & (POLLIN | POLLHUP))) continue;
     unsigned char k[16]; ssize_t n = read(0, k, sizeof k); int redraw = 0;
+    if (n <= 0) { eof = 1; continue; }
     for (ssize_t i = 0; i < n; i++) {
       unsigned char c = k[i];
       if (c == 27 && i + 2 < n && k[i + 1] == '[') { c = k[i + 2]; i += 2; c = c == 'D' ? 'h' : c == 'C' ? 'l' : c == 'A' ? 'k' : 0; }

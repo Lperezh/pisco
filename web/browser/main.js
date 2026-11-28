@@ -92,7 +92,7 @@ function print(s) {
   }
   render();
 }
-let pending = false;
+let pending = false, firstOut = false;
 function render() {
   if (pending) return; pending = true;
   requestAnimationFrame(() => {
@@ -274,6 +274,7 @@ function persist(m) {
 bus.onmessage = (e) => {
   const m = e.data;
   if (m.out !== undefined) {
+    if (!firstOut) { firstOut = true; console.log(`console: first output ${Math.round(performance.now())} ms after the page started`); }
     print(m.out); line += m.out;
     screen = (screen + m.out).slice(-65536);
     if (snapshotOn && screen.includes(snapshotOn) && requestSnapshot()) snapshotOn = null;
@@ -303,6 +304,9 @@ bus.onmessage = (e) => {
 };
 if (!crossOriginIsolated) { status.textContent = 'not cross-origin isolated: shared memory is unavailable'; console.log('pisco exit 125'); }
 else {
+  // the image is fetched and compiled while the GPU starts (a software GPU takes seconds to)
+  const t0 = performance.now(); let t1 = 0;
+  const imageP = q.get('image') ? fetchImage(new URL(q.get('image'), location.href).href, { compile: true }).then((im) => { t1 = performance.now(); return im; }, (e) => { log(`image: ${e.message}`); return null; }) : null;
   // the GPU first: what it can do is known before the app asks
   try {
     const adapter = navigator.gpu && await navigator.gpu.requestAdapter();
@@ -314,9 +318,10 @@ else {
     } else log('gpu: WebGPU is not available in this browser');
   } catch (err) { log(`gpu: ${err.message}`); }
   // an app image: its module, its drive (the file layers, served below <image>/c/) and its settings (exe, registry)
-  const image = q.get('image') ? await fetchImage(new URL(q.get('image'), location.href).href).catch((e) => { log(`image: ${e.message}`); return null; }) : null;
+  const image = await imageP;
   if (q.get('image') && !image) { console.log('pisco exit 125'); throw new Error('no image'); }
-  const module = await WebAssembly.compile(image ? image.wasm : await (await fetch(q.get('wasm'))).arrayBuffer());
+  const module = image ? image.module : await WebAssembly.compile(await (await fetch(q.get('wasm'))).arrayBuffer());
+  console.log(`module: fetched and compiled in ${Math.round((t1 || performance.now()) - t0)} ms (from ${Math.round(t0)} ms after the page started; the GPU ready at ${Math.round(performance.now())} ms)`);
   if (image) { drive = image.drive; folder = image.settings.folder; dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/'; console.log(`image: ${image.settings.name} (manifest ${image.digest})`); }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true });

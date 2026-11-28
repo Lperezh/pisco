@@ -25,7 +25,9 @@ app = "/"
 [run]
 kernel = "/vmlinux"
 initrd = "/initramfs.cpio"
-cmdline = "console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 panic=-1 no_timer_check vdso=0 tsc=reliable 8250.nr_uarts=1 norandmaps quiet"
+cmdline = "console=ttyS0,115200 panic=-1 no_timer_check vdso=0 tsc=reliable 8250.nr_uarts=1 norandmaps quiet"
+# 48 MiB: the kernel, busybox and sprout leave 28 MiB free (32 runs too, with 14 free)
+memory = 48
 
 [hints.pisco]
 split = 16

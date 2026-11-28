@@ -77,6 +77,38 @@ function saveShot(meta, body) {
   return `saved as ${path.relative(process.cwd(), file)}`;
 }
 
+// An image's blob is named by its sha256, so it never changes: it is served to be kept (immutable, its digest as
+// its ETag), a module as application/wasm (so the page compiles it as it arrives, and Chrome keeps the compiled code:
+// WebAssembly.compileStreaming), and compressed when the browser takes it: brotli (quality 9), else gzip, each made
+// once into out/serve-cache/<sha256>.br|.gz.
+const zcache = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../out/serve-cache'), compressing = new Map();
+function compressedBlob(file, digest, br) {
+  const out = path.join(zcache, `${digest}.${br ? 'br' : 'gz'}`);
+  if (fs.existsSync(out)) return Promise.resolve(out);
+  if (!compressing.has(out)) compressing.set(out, new Promise((resolve, reject) => {
+    fs.mkdirSync(zcache, { recursive: true }); const t0 = Date.now(), size = fs.statSync(file).size, tmp = `${out}.${process.pid}.part`;
+    const z = br ? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: size } }) : zlib.createGzip({ level: 9 });
+    fs.createReadStream(file).pipe(z).pipe(fs.createWriteStream(tmp)).on('error', reject).on('finish', () => {
+      fs.renameSync(tmp, out); console.log(`serve: blob ${digest.slice(0, 12)} compressed (${br ? 'brotli' : 'gzip'}): ${size} -> ${fs.statSync(out).size} bytes in ${((Date.now() - t0) / 1000).toFixed(1)} s`); resolve(out);
+    });
+  }));
+  return compressing.get(out);
+}
+function serveBlob(req, res, file, head) {
+  fs.stat(file, async (err, st) => {
+    if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
+    const digest = path.basename(file), magic = Buffer.alloc(4), fd = fs.openSync(file, 'r'); fs.readSync(fd, magic, 0, 4, 0); fs.closeSync(fd);
+    const h = { ...head, 'Content-Type': magic.equals(Buffer.from('\0asm', 'latin1')) ? 'application/wasm' : 'application/octet-stream',
+      'Cache-Control': 'public, max-age=31536000, immutable', ETag: `"${digest}"`, Vary: 'Accept-Encoding' };
+    if (req.headers['if-none-match'] === h.ETag) { res.writeHead(304, h).end(); return; }
+    const accept = req.headers['accept-encoding'] || '', br = /\bbr\b/.test(accept), gz = /\bgzip\b/.test(accept);
+    let send = file;
+    if (st.size >= 65536 && (br || gz)) { try { send = await compressedBlob(file, digest, br); h['Content-Encoding'] = br ? 'br' : 'gzip'; } catch (e) { console.error(`serve: ${e.message}`); } }
+    res.writeHead(200, { ...h, 'Content-Length': fs.statSync(send).size });
+    if (req.method === 'HEAD') res.end(); else fs.createReadStream(send).pipe(res);
+  });
+}
+
 const images = new Map(); // n -> the image in extra dir n (null: a plain folder)
 const imageOf = (n) => { if (!images.has(n)) images.set(n, isImageDir(extra[n]).then((is) => (is ? openImageDir(extra[n], { wasm: false }) : null))); return images.get(n); };
 http.createServer(async (req, res) => {
@@ -133,6 +165,7 @@ http.createServer(async (req, res) => {
   if (query === '?link') { fs.readlink(file, (err, t) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(t); }); return; }
   if (query === '?exec') { fs.stat(file, (err, st) => res.writeHead(200, head).end(err || st.isDirectory() ? '-1' : st.mode & 0o100 ? '1' : '0')); return; }
   if (query === '?list') { fs.readdir(file, { withFileTypes: true }, (err, es) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(es.map((e) => e.name + (e.isDirectory() ? '/' : '') + '\n').join('')); }); return; }
+  if (/\/blobs\/sha256\/[0-9a-f]{64}$/.test(file)) { serveBlob(req, res, file, head); return; }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
     res.writeHead(200, { ...head, 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size });
