@@ -43,6 +43,11 @@ what makes it slow.
   slower (`xsetroot` 200 times: 5.3 s against 3.6). The picture costs the kernel's thread 3 to 5 times less than
   with the SDK's `frame()`. One bug left: lifted Xorg rejects fonts of two-byte encodings (xterm's wide font), so
   the desktop runs with the Latin fonts only ([Fast](#4-fast)).
+- **JWM on x86-64 too, and a function the lifter missed no longer kills the program.** JWM (cairo, pango,
+  harfbuzz, glib) jumped into a libharfbuzz function the lifter had not found; the lifter now finds that kind
+  (an address taken in code), and a miss of another kind is lifted again with the address as one more entry,
+  the task asleep meanwhile ([Limits](#limits)). The same desktop as on arm64, all x86-64:
+  ![JWM, xterm, xeyes and xclock, x86-64, lifted](../img/linux-gui-x86-64-jwm.png)
 
 ## 1. A desktop in a tab
 
@@ -251,8 +256,13 @@ on it:
   lifter decodes as going on: the next function's code became the caller's too, and the lifter dropped an
   address taken inside the function being decoded. Now every address taken is an entry. Of the 85 cached
   libraries, 10 had such functions (1 to 43 each: harfbuzz, freetype, glib, gobject, gio, expat, lzma, librsvg,
-  dav1d, glycin). A miss the lifter still makes ends the same way; the next step is to lift the library again
-  with the address as one more entry, the task asleep meanwhile.
+  dav1d, glycin). A miss the lifter still makes is lifted again: the runtime's `enter`, at an address in a
+  registered program that is no function and no return address, asks the host with the address as one more
+  entry (wait mode 4); the supervisor keeps it beside the module (`<sha256>.extra`, an entry of every later lift
+  of that image), lifts the image again and replaces the module, and the page registers the new one in the old
+  one's place (the same code at the same addresses). Meanwhile a clean task goes to qemu-user and another sleeps
+  and asks again. Tried with harfbuzz lifted by the old lifter: JWM slept through the lift (21 minutes, on a
+  machine compiling two other libraries) and came up.
 - **A large library's lift is heavy on the host.** A 3.6 MB library (1.2 million instructions) is 16 units of
   5.5 MB of C, each 1.6 GB and 4 to 50 minutes in clang; four at once on 8 GB had one killed, which ended the lift
   after 37 minutes (lift-side.sh now runs no more compiles than 2 GiB slots available).

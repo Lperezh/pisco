@@ -80,10 +80,10 @@ index 40994df..2a32836 100644
  // under its root, a layer's file name, and the name a layer has while
 diff --git a/internal/supervisor/pisco.go b/internal/supervisor/pisco.go
 new file mode 100644
-index 0000000..87c5175
+index 0000000..7e05fb7
 --- /dev/null
 +++ b/internal/supervisor/pisco.go
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,398 @@
 +package supervisor
 +
 +// PISCO: an amd64 image's programs run as lifted wasm, ahead-of-time
@@ -273,6 +273,24 @@ index 0000000..87c5175
 +		return
 +	}
 +	out := p.module(sha)
++	// a miss: code the lift has no function for (an address taken the lifter did not see), met by a task that
++	// waits: kept beside the module (an entry of every lift of this image from now on) and lifted again
++	if miss := r.URL.Query().Get("miss"); miss != "" {
++		if _, err := strconv.ParseUint(miss, 16, 64); err != nil {
++			http.Error(w, "bad request", http.StatusBadRequest)
++			return
++		}
++		p.addExtra(sha, miss)
++		if err := p.liftOne(sha, image, p.withExtra(sha, fns), out, true, true); err != nil {
++			p.logf("pisco: %v", err)
++			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
++			return
++		}
++		w.Header().Set("Content-Type", "application/wasm")
++		http.ServeFile(w, r, out)
++		return
++	}
++	fns = p.withExtra(sha, fns)
 +	if _, err := os.Stat(out); err != nil && r.URL.Query().Get("background") == "1" {
 +		// for a later run (PISCO's first tier): queued on disk, lifted by a runner of its own, which outlives
 +		// this supervisor; answered at once
@@ -285,7 +303,7 @@ index 0000000..87c5175
 +		return
 +	}
 +	if _, err := os.Stat(out); err != nil {
-+		if err := p.liftOne(sha, image, fns, out, r.URL.Query().Get("urgent") == "1"); err != nil {
++		if err := p.liftOne(sha, image, fns, out, r.URL.Query().Get("urgent") == "1", false); err != nil {
 +			p.logf("pisco: %v", err)
 +			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 +			return
@@ -332,17 +350,28 @@ index 0000000..87c5175
 +// liftOne lifts a program on the host, in a session of its own: a lift outlives the container that asked for it
 +// (PISCO's first tier runs the program on qemu-user meanwhile, and the next container finds it lifted). One lift at
 +// a time per supervisor; a lock file beside the module keeps two supervisors from lifting the same program.
-+func (p *piscoServer) liftOne(sha string, image []byte, fns []string, out string, urgent bool) error {
++// (again: the module there is lifted anew, with more entries; done once it is newer than the call)
++func (p *piscoServer) liftOne(sha string, image []byte, fns []string, out string, urgent, again bool) error {
 +	if p.lift == "" {
 +		return fmt.Errorf("a program no one has lifted (sha256 %s), and no TABC_PISCO_LIFT to lift it", sha[:16])
 +	}
 +	liftAcquire(urgent)
 +	defer liftRelease()
-+	if _, err := os.Stat(out); err == nil {
++	if _, err := os.Stat(out); err == nil && !again {
 +		return nil
 +	}
 +	os.MkdirAll(filepath.Dir(out), 0o755)
 +	lock := out + ".lifting"
++	called := time.Now()
++	if again {
++		// (a lift of it already going on, by the queue or another supervisor: this one after it)
++		for {
++			if _, err := os.Stat(lock); err != nil {
++				break
++			}
++			time.Sleep(500 * time.Millisecond)
++		}
++	}
 +	if f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644); err == nil {
 +		f.Close()
 +		elf := filepath.Join(filepath.Dir(out), sha+".elf")
@@ -354,7 +383,11 @@ index 0000000..87c5175
 +		args = append(args, fns...)
 +		// ($3 above is the module without .tmp: the script is given out.tmp, and the lock is out.lifting)
 +		args[1] = `"$0" "$@" > "$1.log" 2>&1 && mv "$3" "${3%.tmp}"; rm -f "$1" "${3%.tmp}.lifting"`
-+		p.logf("pisco: lifting a program met for the first time (%d bytes, sha256 %s)", len(image), sha[:16])
++		if again {
++			p.logf("pisco: lifting %s again, with %d entries", sha[:16], len(fns))
++		} else {
++			p.logf("pisco: lifting a program met for the first time (%d bytes, sha256 %s)", len(image), sha[:16])
++		}
 +		cmd := exec.Command("/bin/sh", args...)
 +		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 +		if err := cmd.Start(); err != nil {
@@ -365,7 +398,7 @@ index 0000000..87c5175
 +	}
 +	start := time.Now()
 +	for {
-+		if _, err := os.Stat(out); err == nil {
++		if st, err := os.Stat(out); err == nil && (!again || !st.ModTime().Before(called)) {
 +			p.logf("pisco: lifted %s in %.1f s", sha[:16], time.Since(start).Seconds())
 +			return nil
 +		}
@@ -391,6 +424,28 @@ index 0000000..87c5175
 +  fi
 +  rm -f "$q" "$base.qelf" "$base.qfns" "$base.qname"
 +done`
++
++// extra: the entries met as misses (serveLift's miss), by the image's sha256, whatever the lift's tools
++func (p *piscoServer) extra(sha string) string { return filepath.Join(p.dir, "lifted", sha+".extra") }
++
++func (p *piscoServer) addExtra(sha, miss string) {
++	b, _ := os.ReadFile(p.extra(sha))
++	for _, e := range strings.Fields(string(b)) {
++		if e == miss {
++			return
++		}
++	}
++	f, err := os.OpenFile(p.extra(sha), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
++	if err == nil {
++		fmt.Fprintln(f, miss)
++		f.Close()
++	}
++}
++
++func (p *piscoServer) withExtra(sha string, fns []string) []string {
++	b, _ := os.ReadFile(p.extra(sha))
++	return append(fns, strings.Fields(string(b))...)
++}
 +
 +func (p *piscoServer) queueLift(sha string, image []byte, fns []string, out string) error {
 +	if p.lift == "" {
@@ -728,10 +783,10 @@ index 43e2039..1b94adc 100644
  // How a container is doing. The states are the status dot's colours
 diff --git a/page/pisco.js b/page/pisco.js
 new file mode 100644
-index 0000000..ae4a9d8
+index 0000000..2f1521b
 --- /dev/null
 +++ b/page/pisco.js
-@@ -0,0 +1,189 @@
+@@ -0,0 +1,214 @@
 +// PISCO in tabc's guest: an amd64 image's programs run as lifted wasm (PISCO's lifter: x86-64 to C to wasm, ahead
 +// of time), as ordinary tasks of the same unkernel kernel, instead of under an emulator.
 +//
@@ -873,6 +928,23 @@ index 0000000..ae4a9d8
 +    })().catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); return null; }));
 +    return lifting.get(sha);
 +  };
++  const relifts = new Map();
++  const relift = (sha, image, entries, miss) => {
++    const job = { state: undefined };
++    (async () => {
++      const t = performance.now();
++      log(`${sha.slice(0, 16)} has no function at 0x${miss}: lifting it again with one, for a task that waits`);
++      const body = new Uint8Array(image.length + entries.length); body.set(image); body.set(entries, image.length);
++      const r = await fetch(new URL(`lift?sha=${sha}&len=${image.length}&miss=${miss}`, BASE), { method: "POST", body });
++      if (!r.ok) { log(`could not lift it again: ${await r.text()}`); job.state = 0; return; }
++      const m = await WebAssembly.compile(await r.arrayBuffer());
++      modules.set(sha, () => Promise.resolve(m));
++      loadSide(m, `p_${sha.slice(0, 16)}`);
++      log(`${sha.slice(0, 16)} lifted again in ${((performance.now() - t) / 1000).toFixed(1)} s, registered`);
++      job.state = 1;
++    })().catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); job.state = 0; });
++    return job;
++  };
 +  const load = async (sha, image, entries) => {
 +    const m = await (modules.get(sha)?.() ?? lift(sha, image, entries, true));
 +    if (!m) return 0;
@@ -891,6 +963,14 @@ index 0000000..ae4a9d8
 +    if (wait === 2) { if (!modules.has(sha) && !loading.has(sha) && qemu) lift(sha, image, entries); return -1; }
 +    // wait 3: a task that cannot go to qemu-user and sleeps in the kernel meanwhile: lifted first, answered at once
 +    if (wait === 3 && !loading.has(sha) && !modules.has(sha)) { if (failed.has(sha)) return 0; lift(sha, image, entries, true); return -1; }
++    // wait 4: a miss, code a registered program has no function for (an address taken the lifter did not see,
++    // the last entry): lifted again with it, the module registered again; asked again by the task until then (-1)
++    if (wait === 4) {
++      const miss = new DataView(entries.buffer).getBigUint64(entries.length - 8, true).toString(16), key = `${sha}@${miss}`;
++      if (!relifts.has(key)) relifts.set(key, relift(sha, image, entries, miss));
++      const r = relifts.get(key).state;
++      return r === undefined ? -1 : r;
++    }
 +    // (a second for the host to answer: one lifted already, for another container, comes back at once)
 +    if (!wait && !loading.has(sha) && !modules.has(sha) && qemu) {
 +      const m = await Promise.race([lift(sha, image, entries), new Promise((r) => setTimeout(r, 1000, null))]);

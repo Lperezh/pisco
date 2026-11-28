@@ -170,6 +170,10 @@ typedef struct { uptr frame; u64 page, sample; const ProgramDef *p; } FrameSlot;
 static FrameSlot frames[4096];
 static u64 sample_of(const u8 *b) { u64 h = 0xcbf29ce484222325ull; for (int k = 0; k < 16; k++) { u64 w; memcpy(&w, b + 256 * k + 8 * k, 8); h = (h ^ w) * 0x100000001b3ull; } return h; }
 EXPORT("rt_program_register") void rt_program_register(const ProgramDef *p) {
+  // (a program lifted again, with an entry it missed: the same code, at the same place, takes the place of the one
+  // before; the frames known go)
+  for (unsigned i = 0; i < n_progs; i++)
+    if (progs[i]->lo == p->lo && progs[i]->hi == p->hi && progs[i]->pages == p->pages && !memcmp(progs[i]->page_hashes, p->page_hashes, 8 * p->pages)) { progs[i] = p; memset(frames, 0, sizeof frames); programs_forget(); return; }
   if (n_progs < MAX_PROGS) progs[n_progs++] = p; else logf_("pisco: more than %d programs", MAX_PROGS);
   programs_forget();
   if (trace) logf_("pisco: program %s registered (0x%llx to 0x%llx, %u functions, %u resume points)", p->name, p->lo, p->hi, p->fn_count, p->resume_count);
@@ -295,6 +299,8 @@ static u64 st_asked, st_first_tier;
 #define CLEAN(k) ((k)->v[31][0])
 #define FIRST_SP(k) ((k)->v[31][1])
 static int lift_pending;   // the host's -1: lifting it in the background
+static int relift_ask;     // ask_host for a miss in a registered program (wait 4): lifted again with the address
+static u64 relift_pc;      // the miss asked about (once a wake: a second answer of 1 that still misses is fatal)
 static u64 asked_pc;       // (one question per address: program_at asks again only elsewhere)
 // the system calls a program's loading makes, which a second start makes again (x86-64 numbers)
 static int harmless(u64 nr, u64 a0, u64 a1) {
@@ -379,7 +385,7 @@ enum { WAIT_PEND = 0x10000 };
 static u64 st_slept;
 static void sleep_retry(Cpu *c, u64 pc) {
   Ctx *x = cur; struct kw_regs *k = x->kr;
-  lift_pending = 0; asked_pc = 0;
+  lift_pending = 0; asked_pc = 0; relift_pc = 0;
   if (!st_slept++ || trace) logf_("pisco: a task waits for the lift of code at 0x%llx, asleep (the others run)", pc);
   u64 ts[2] = { 0, 500000000 }, scr = (R[RSP] - 16384) & ~15ull;
   mmu_write(c, mmu_u, scr, 16, pc, ts);
@@ -426,7 +432,7 @@ static int ask_host(Cpu *c, u64 pc) {
   u16 exec = 2; memcpy(img + 16, &exec, 2); u64 e; memcpy(&e, h + 24, 8); e += bias; memcpy(img + 24, &e, 8);
   memset(img + 40, 0, 8); memset(img + 60, 0, 4);
   Ctx *x = cur; int polls = mc_budget;
-  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns, aux_sp ? 2 : CLEAN(x->kr) == 1 ? 0 : 3); free(img);
+  int r = host_program_image((u32)(uptr)img, (u32)size, (u32)(uptr)fns, n_fns, relift_ask ? 4 : aux_sp ? 2 : CLEAN(x->kr) == 1 ? 0 : 3); free(img);
   cur = x; mc_budget = polls;
   if (r < 0) { lift_pending = 1; return 0; }
   return r;
@@ -467,6 +473,15 @@ static void enter(Cpu *c, u64 pc) {
   if (!p) fatal(cur, pc, "no lifted program holds the code");
   if ((i = find(p->fn_addrs, p->fn_count, pc)) >= 0) { p->fn_ptrs[i](c); return; }
   if ((i = find(p->resume_at, p->resume_count, pc)) >= 0) { st_reenter++; c->resume = pc; p->fn_ptrs[p->resume_fn[i]](c); return; }
+  // a miss: the lifter did not see this function (an address taken it did not find). The host lifts the program
+  // again with it (and keeps it as an entry); meanwhile a clean task goes to qemu-user, another sleeps and asks again
+  if (relift_pc != pc && !aux_sp) {
+    relift_pc = pc; relift_ask = 1; prog_cur = 0; asked_pc = 0;
+    int r = ask_host(c, pc); relift_ask = 0;
+    if (r > 0 && (p = program_at(c, pc)) && (i = find(p->fn_addrs, p->fn_count, pc)) >= 0) { relift_pc = 0; p->fn_ptrs[i](c); return; }
+    if (lift_pending && CLEAN(cur->kr) == 1) first_tier(c, pc);
+    if (lift_pending) sleep_retry(c, pc);
+  }
   fatal(cur, pc, "the code goes on at an address that is no lifted function and no return address");
 }
 // indirect calls and jumps by address, cached for one generation of the address space (rt/microvm-x64/run.c)
