@@ -115,7 +115,19 @@ static void input(void) {
   }
   dos_mouse_poll();
 }
+extern u8 *dos_smc_copy;
+static void dos_smc_check(void) {
+  static u32 polls; static int said;
+  if (!dos_smc_copy || ++polls % 2000 || said > 200000) return;
+  const u8 *now = (const u8 *)GP(0x110000);
+  for (u32 i = 0; i < 0x160000; i++) if (now[i] != dos_smc_copy[i]) {
+    u32 j = i; while (j < 0x160000 && j - i < 4096 && now[j] != dos_smc_copy[j]) j++;
+    rt_log("dos: smc 0x%x..0x%x (%u bytes)", 0x110000 + i, 0x110000 + j, j - i);
+    memcpy(dos_smc_copy + i, now + i, j - i); i = j; if (++said > 200000) return;
+  }
+}
 void dos_poll(Cpu *c) {
+  dos_smc_check();
   dos_budget = 4000;
   if (rt_clock_virtual()) rt_clock_advance(250);
   u64 now = rt_uptime_us();

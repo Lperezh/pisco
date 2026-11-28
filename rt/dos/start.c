@@ -97,11 +97,18 @@ static void low_memory(int argc, char **argv) {
   strcpy((char *)GP(e), full);
 }
 
+// SW_SMC=1 (a debugging aid): the code objects as loaded, to find code the program writes over (irq.c dos_smc_check)
+u8 *dos_smc_copy;
+void dos_smc_init(void) {
+  const char *e = getenv("SW_SMC"); if (!e || !*e || *e == '0') return;
+  dos_smc_copy = malloc(0x160000); memcpy(dos_smc_copy, (void *)GP(0x110000), 0x160000);
+}
 int main(int argc, char **argv) {
   const char *e = getenv("SW_TRACE"); rt_trace = e ? atoi(e) : 0;
   const ModuleDef *m = &rt_modules[0];
   dos_exe = m->name;
   load(m);
+  dos_smc_init();
   low_memory(argc, argv);
   Cpu *c = &cpu;
   dos_seg_init(c);

@@ -131,7 +131,12 @@ impl Image {
         // return, if what is there decodes as code up to a return
         let mut code_in_data = code_in_data;
         offsets_in_data.sort(); offsets_in_data.dedup();
+        // (not one inside an instruction of the code these reach: that is a field the program writes, self-modifying code)
+        let all: Vec<u64> = code_in_data.iter().chain(&offsets_in_data).copied().collect();
+        let hard = img.flood(&all);
+        let inside = |t: u64| hard.range(..t).next_back().is_some_and(|(_, &e)| t < e);
         for &t in &offsets_in_data {
+            if inside(t) { continue; }
             let Some(sec) = img.sections.iter().find(|(a, d, _)| t >= *a + 2 && t < *a + d.len() as u64) else { continue };
             let o = (t - sec.0) as usize;
             let padded = (sec.1[o - 2] == 0x87 && sec.1[o - 1] == 0xDB) || matches!(sec.1[o - 1], 0x90 | 0xC3 | 0xCF | 0xCB);
@@ -144,6 +149,11 @@ impl Image {
     /// The code reached from `starts` (in a data object): followed through its branches and calls, and what it spans
     /// made code (`text`), the starts entry points.
     fn code_in_data(&mut self, starts: &[u64]) {
+        let seen = self.flood(starts);
+        self.code_spans(starts, seen);
+    }
+    /// The instructions reached from `starts`, followed through branches and calls: instruction -> its end
+    fn flood(&self, starts: &[u64]) -> BTreeMap<u64, u64> {
         use iced_x86::{Decoder, DecoderOptions, FlowControl};
         let mut seen: BTreeMap<u64, u64> = BTreeMap::new(); // instruction -> its end
         let mut work: Vec<u64> = starts.to_vec();
@@ -157,7 +167,7 @@ impl Image {
                 if i.is_invalid() { break; }
                 seen.insert(ip, i.next_ip());
                 match i.flow_control() {
-                    FlowControl::Next | FlowControl::Interrupt => {}
+                    FlowControl::Next | FlowControl::Interrupt | FlowControl::IndirectCall => {}
                     FlowControl::ConditionalBranch | FlowControl::Call => { if matches!(i.op0_kind(), iced_x86::OpKind::NearBranch32 | iced_x86::OpKind::NearBranch16) { work.push(i.near_branch_target()); } }
                     FlowControl::UnconditionalBranch => { if i.is_jmp_short_or_near() { work.push(i.near_branch_target()); } break; }
                     _ => break,
@@ -165,12 +175,37 @@ impl Image {
                 ip = i.next_ip();
             }
         }
+        seen
+    }
+    fn code_spans(&mut self, starts: &[u64], seen: BTreeMap<u64, u64>) {
         // the spans, joined across small gaps (alignment between routines)
         let mut spans: Vec<(u64, u64)> = Vec::new();
         for (&s, &e) in &seen {
             match spans.last_mut() { Some(l) if s <= l.1 + 16 => l.1 = l.1.max(e), _ => spans.push((s, e)) }
         }
         let n: u64 = spans.iter().map(|(s, e)| e - s).sum();
+        // self-modifying code (Daggerfall's TASM blitters write their strides and offsets into their own instructions,
+        // over placeholders such as 100000): a fixup's target inside an instruction found here is a field the program
+        // writes, read from memory where the instruction runs (main.rs PATCH)
+        let insn_starts: Vec<u64> = seen.keys().copied().collect();
+        let mut opcodes = 0;
+        for &(at, v, w) in &self.dos_fixups {
+            if w != 4 || self.relocs.binary_search(&at).is_err() { continue; }
+            let k = insn_starts.partition_point(|&s| s <= v);
+            if k == 0 { continue; }
+            let s = insn_starts[k - 1];
+            if v < seen[&s] {
+                if v > s { self.patched.insert(v); } else { opcodes += 1; }
+            }
+        }
+        if let Ok(f) = std::env::var("PISCO_DOS_SPANS") {
+            let _ = std::fs::write(format!("{f}.patched"), self.patched.iter().map(|a| format!("{a:x}\n")).collect::<String>());
+        }
+        if !self.patched.is_empty() { eprintln!("self-modifying code: {} fields written over ({} references to instructions' first bytes)", self.patched.len(), opcodes); }
+        // PISCO_DOS_SPANS=<file> (a debugging aid): the instructions found, one "start end" a line, to tell code from data
+        if let Ok(f) = std::env::var("PISCO_DOS_SPANS") {
+            let _ = std::fs::write(f, seen.iter().map(|(s, e)| format!("{:x} {:x}\n", s, e)).collect::<String>());
+        }
         if !spans.is_empty() { eprintln!("code in data objects: {} entries, {} bytes in {} spans", starts.len(), n, spans.len()); }
         self.text.extend(spans);
         self.seeds.extend(starts.iter().copied());

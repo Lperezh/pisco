@@ -1157,6 +1157,14 @@ thread_local! {
     /// (DOS_DS), the only ones where it can be anything but the flat data selector.
     static DOS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static DOS_DS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A DOS app's self-modifying code (dos.rs `patched`): the instruction being lifted has a displacement or an
+    /// immediate the program writes over, (address, size) of each or 0; they are read from memory where it runs
+    static PATCH: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+/// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
+fn patched_field(a: u64, size: u64, bits: usize) -> String {
+    let load = match size { 1 => format!("(s8)M8(0x{a:x})"), 2 => format!("(s16)M16(0x{a:x})"), _ => format!("(s32)M32(0x{a:x})") };
+    format!("(u{bits})(s{w})({load})", w = bits.max(8 * size as usize))
 }
 /// A DOS app: the base a memory operand's segment adds (empty: none)
 fn dos_seg(i: &Instruction) -> &'static str {
@@ -1221,11 +1229,14 @@ fn ea32(i: &Instruction) -> String {
     if x != Register::None {
         write!(s, "{}R[{}]*{}", if s.is_empty() { "" } else { "+" }, gpr(x), i.memory_index_scale()).unwrap();
     }
-    if s.is_empty() && seg.is_empty() {
+    if s.is_empty() && seg.is_empty() && PATCH.with(|p| p.get())[0] == 0 {
         return format!("(0x{d:x}ull)");
     }
     let off = if a16 { i64::from(d as u16 as i16) } else { i64::from(d as u32 as i32) };
-    if off != 0 || s.is_empty() {
+    let [pd, pds, ..] = PATCH.with(|p| p.get());
+    if pd != 0 {
+        write!(s, "{}{}", if s.is_empty() { "" } else { "+" }, patched_field(pd, pds, 32)).unwrap();
+    } else if off != 0 || s.is_empty() {
         write!(s, "{}0x{:x}", if off < 0 { "-" } else if s.is_empty() { "" } else { "+" }, off.unsigned_abs()).unwrap();
     }
     if a16 {
@@ -1277,7 +1288,10 @@ fn rd(i: &Instruction, n: u32) -> String {
     match i.op_kind(n) {
         OpKind::Register => rreg(i.op_register(n)),
         OpKind::Memory => format!("M{}({})", opsize(i, n) * 8, ea(i)),
-        _ => format!("(u{})0x{:x}ull", opsize(i, 0) * 8, i.immediate(n)),
+        _ => {
+            let [_, _, pi, pis] = PATCH.with(|p| p.get());
+            if pi != 0 { let b = opsize(i, 0) * 8; format!("(u{b})({})", patched_field(pi, pis, b)) } else { format!("(u{})0x{:x}ull", opsize(i, 0) * 8, i.immediate(n)) }
+        }
     }
 }
 fn wr(i: &Instruction, n: u32, v: &str) -> String {
@@ -1574,7 +1588,7 @@ impl Emit<'_> {
                 wr(i, 0, &format!("{op}{bits}(&f,{},{n})", rd(i, 0)))
             }
             M::Imul if i.op_count() >= 2 => {
-                let (a, b) = if i.op_count() == 3 { (rd(i, 1), format!("(u{bits})0x{:x}ull", i.immediate(2))) } else { (rd(i, 0), rd(i, 1)) };
+                let (a, b) = if i.op_count() == 3 { (rd(i, 1), rd(i, 2)) } else { (rd(i, 0), rd(i, 1)) };
                 wr(i, 0, &format!("imul{bits}(&f,{a},{b})"))
             }
             M::Mul if bits == 64 => format!("mul64x(c,&f,{});", rd(i, 0)),
@@ -1932,7 +1946,7 @@ impl Emit<'_> {
             M::Endbr32 | M::Fnop => String::new(),
             // ---- the stack: 4-byte slots (2-byte ones with an operand-size prefix) ----
             M::Push if slot == 4 || slot == 2 => {
-                let v = if is_imm(i.op_kind(0)) { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
+                let v = if is_imm(i.op_kind(0)) && PATCH.with(|p| p.get())[2] == 0 { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
                 format!("{{u{b} t={v};PUSH{b}(t);}}", b = slot * 8)
             }
             M::Pop if slot == 4 || slot == 2 => format!("{{u{b} t=POP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
@@ -2165,7 +2179,22 @@ impl Emit<'_> {
                 writeln!(s, "L_{ip:x}:;").unwrap();
                 if self.trace_pc { writeln!(s, "rt_pc(c,0x{ip:x}u);").unwrap(); }
             }
+            // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory
+            let mut patch = [0u64; 4];
+            if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
+                if let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) {
+                    let mut dec = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
+                    let ins = dec.decode();
+                    let co = dec.get_constant_offsets(&ins);
+                    let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
+                    if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = ip + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
+                    if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = ip + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
+                    if patch == [0; 4] { eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
+                }
+            }
+            PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
+            PATCH.with(|p| p.set([0; 4]));
             // a DOS program's divide error goes to its exception handler (Daggerfall's skips the instruction with EAX
             // and EDX 0: its faction simulation divides by zero)
             if self.img.dos && matches!(i.mnemonic(), Mnemonic::Div | Mnemonic::Idiv) {

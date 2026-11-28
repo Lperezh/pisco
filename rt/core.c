@@ -56,6 +56,18 @@ volatile u32 rt_pc_ring[257];   // (the host reads it after a trap: [256] is whe
 static s64 break_at = -2;
 void rt_pc(Cpu *c, u32 pc) {
   rt_last_pc = pc; pc_ring[pc_at++ & 255] = pc;
+  // SW_WATCH=<hex address>: a guest byte checked as each block is entered; a change is logged with the blocks before it
+  static s64 watch = -2; static int watched = -1, watch_said;
+  if (watch == -2) { const char *e = getenv("SW_WATCH"); watch = e && *e ? (s64)strtoull(e, 0, 16) : -1; }
+  if (watch >= 0 && watch_said < 20) {
+    int now = M8((u64)watch);
+    if (watched >= 0 && now != watched) {
+      char b[400]; int n = 0; watch_said++;
+      for (int i = 24; i >= 1; i--) n += snprintf(b + n, sizeof b - n, " %x", pc_ring[(pc_at - 1 - i) & 255]);
+      rt_log("watch 0x%llx: 0x%02x -> 0x%02x entering 0x%x, after%s", (unsigned long long)watch, watched, now, pc, b);
+    }
+    watched = now;
+  }
   if (break_at == -2) { const char *e = getenv("SW_BREAK"); break_at = e ? (s64)strtoull(e, 0, 16) : -1; }
   if ((s64)pc != break_at) return;
   static s64 skip = -1; if (skip < 0) { const char *e = getenv("SW_BREAK_SKIP"); skip = e ? strtoll(e, 0, 10) : 0; }   // (the first N times: not logged)

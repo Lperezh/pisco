@@ -179,8 +179,28 @@ if (isMainThread) {
   // (the same list tools/run-chrome.mjs sends the page). Applied to the input block just after each flip, for the next frame.
   const keyScript = env.SW_KEYS ? JSON.parse(env.SW_KEYS) : [];
   let inputBlock = 0, held = new Map(), dumpRaw = null;
+  // SW_KEYS into the event ring as DirectInput scan codes (the page's DIK table, web/browser/main.js), the ones due by ms
+  let win32Ring = 0, keysSent = 0;
+  const dik = (code) => {
+    const named = { Escape: 0x01, Minus: 0x0C, Equal: 0x0D, Backspace: 0x0E, Tab: 0x0F, Enter: 0x1C, ControlLeft: 0x1D, ShiftLeft: 0x2A, ShiftRight: 0x36,
+      AltLeft: 0x38, Space: 0x39, Comma: 0x33, Period: 0x34, Slash: 0x35, ArrowUp: 0xC8, ArrowLeft: 0xCB, ArrowRight: 0xCD, ArrowDown: 0xD0, PageUp: 0xC9, PageDown: 0xD1, Home: 0xC7, End: 0xCF };
+    if (named[code]) return named[code];
+    let m = /^Digit(\d)$/.exec(code); if (m) return m[1] === '0' ? 0x0B : 0x01 + +m[1];
+    m = /^F(\d+)$/.exec(code); if (m && +m[1] <= 10) return 0x3A + +m[1];
+    m = /^Key([A-Z])$/.exec(code); if (m) for (const [row, first] of [['QWERTYUIOP', 0x10], ['ASDFGHJKL', 0x1E], ['ZXCVBNM', 0x2C]]) if (row.includes(m[1])) return first + row.indexOf(m[1]);
+    return 0;
+  };
+  const win32Keys = (ms) => {
+    if (!win32Ring) return;
+    const i32 = new Int32Array(memory.buffer, win32Ring, 4 + 4 * 512), cap = i32[2];
+    for (; keysSent < keyScript.length && keyScript[keysSent][0] <= ms; keysSent++) {
+      const [, code, , down] = keyScript[keysSent], scan = dik(code); if (!scan) continue;
+      const w = Atomics.load(i32, 0); if (w - Atomics.load(i32, 1) >= cap) break;
+      const at = 4 + 4 * (w % cap); i32[at] = 1; i32[at + 1] = scan; i32[at + 2] = down ? 1 : 0; Atomics.store(i32, 0, w + 1);
+    }
+  };
   const applyKeys = (ms) => {
-    if (!inputBlock) return;
+    if (!inputBlock) { win32Keys(ms); return; }
     held.clear();
     for (const ev of keyScript) {
       const t = ev[0], code = ev[1], vk = ev[2], down = ev[3];
@@ -237,7 +257,8 @@ if (isMainThread) {
       if (step) applyKeys(Number(frame) * step / 1000);
     },
     input_open: (block) => { inputBlock = block >>> 0; applyKeys(0); }, // SW_KEYS writes here; otherwise readings stay empty
-    win32_input_open: () => {}, // the same for a Windows desktop app (its sessions come from SW_SESSION)
+    // a Windows desktop app's ring of events (rt/input.c; its sessions come from SW_SESSION); a DOS game reads only this, so SW_KEYS goes here too
+    win32_input_open: (ring) => { win32Ring = ring >>> 0; },
     console_open: (ring) => parentPort.postMessage({ console: ring >>> 0 }), // a machine's console (rt/microvm-x64): the main thread writes standard input there
     // a machine's network (rt/microvm-x64/net.c): the main thread writes the frames for the guest there, and takes those it sends
     net_open: (ring) => parentPort.postMessage({ net: ring >>> 0 }),

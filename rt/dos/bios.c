@@ -88,15 +88,15 @@ void dos_int33(Cpu *c, RealRegs *r, int pm) {
   case 0x01: mouse_shown = 1; return;
   case 0x02: mouse_shown = 0; return;
   case 0x03: LO16(r->ebx, last_buttons); LO16(r->ecx, mx); LO16(r->edx, my); return;
-  case 0x04: mx = (s16)r->ecx; my = (s16)r->edx; return;
+  case 0x04: mx = (s16)r->ecx; my = (s16)r->edx; DOS_LOG("dos: the mouse at %d,%d", mx, my); return;
   case 0x05: case 0x06: {
     u32 b = (u16)r->ebx; if (b > 2) b = 0;
     LO16(r->eax, last_buttons); LO16(r->ebx, (u16)r->eax == 5 ? press_count[b] : release_count[b]); LO16(r->ecx, mx); LO16(r->edx, my);
     if ((u16)r->eax == 5) press_count[b] = 0; else release_count[b] = 0;
     LO16(r->eax, last_buttons); return;
   }
-  case 0x07: xmin = (s16)r->ecx; xmax = (s16)r->edx; if (xmin > xmax) { s32 t = xmin; xmin = xmax; xmax = t; } return;
-  case 0x08: ymin = (s16)r->ecx; ymax = (s16)r->edx; if (ymin > ymax) { s32 t = ymin; ymin = ymax; ymax = t; } return;
+  case 0x07: xmin = (s16)r->ecx; xmax = (s16)r->edx; if (xmin > xmax) { s32 t = xmin; xmin = xmax; xmax = t; } DOS_LOG("dos: the mouse's x in %d..%d", xmin, xmax); return;
+  case 0x08: ymin = (s16)r->ecx; ymax = (s16)r->edx; if (ymin > ymax) { s32 t = ymin; ymin = ymax; ymax = t; } DOS_LOG("dos: the mouse's y in %d..%d", ymin, ymax); return;
   case 0x0B: LO16(r->ecx, mick_x); LO16(r->edx, mick_y); mick_x = mick_y = 0; return;
   case 0x0C: case 0x14: rt_log("dos: a mouse event handler is not called (int 33h 0x%x)", (u16)r->eax); return;
   case 0x0F: case 0x13: case 0x1A: case 0x1D: case 0x0A: case 0x10: return;
