@@ -322,6 +322,11 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
 - **S0, a proof of concept**: the machine's state as one file ([research/state-as-a-file.md](research/state-as-a-file.md)):
   a running Linux snapshotted into an AgentFS database and gone on from it in another process, Chrome to Node and back
   (`tests/run.sh snapshot`).
+- **S1, done**: an app's saves in its state file ([research/game-state.md](research/game-state.md)): what a Windows
+  or console app keeps goes into the same AgentFS file as a machine's snapshots, under `/saves/<app>/`, in Node
+  (`SW_STATE`) and the page (`&state=1`); a small program counts its runs from Node to Chrome and back
+  (`tests/run.sh saves`). A running game's own snapshot is researched, not built: Doom's memory is 14.1 MiB of
+  non-zeros, and a replay of its input reaches the same 7,156 frames.
 - **Next**: the network in the page.
 
 ## Known limits

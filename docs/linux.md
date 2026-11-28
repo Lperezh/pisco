@@ -453,3 +453,4 @@ background all go on in a second process.
 | K13 | libraries: one a program is linked against, one it opens (`dlopen`), each lifted when its code is first met | done |
 | K14 | a network: virtio's network device, unkernel's network stack in Node; a lease, a name and a page fetched | done |
 | S0 | the machine's state as one file: a running Linux snapshotted into an AgentFS database and gone on from it in another process, Node or the page | done (a proof of concept) |
+| S1 | an app's saves in the same file: what a Windows or console app keeps, as AgentFS files under `/saves/<app>/` ([research/game-state.md](research/game-state.md)) | done |

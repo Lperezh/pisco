@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-27",
+ "updated": "2026-11-28",
  "apps": {
   "Doom (our console title)": [
    "api-ms-win-crt-convert-l1-1-0.dll!atof",
@@ -2701,6 +2701,11 @@
   {
    "label": "SimplePBR in Chrome",
    "value": "182 frames, 1 hash, 0 errors",
+   "ok": true
+  },
+  {
+   "label": "An app's saves in its state file (S1)",
+   "value": "5 runs, Node to Chrome and back",
    "ok": true
   }
  ]
