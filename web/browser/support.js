@@ -6,6 +6,15 @@
 // and the memory itself: sharedMemory() makes it with the largest maximum the browser gives, down from what is asked.
 import { el } from './ui.js';
 
+// a page served without the isolation headers (a proxy dropped them): web/browser/coi-sw.js adds them, and the page is
+// loaded again once under it. True when that reload is coming
+export async function isolate() {
+  if (window.crossOriginIsolated || !window.isSecureContext || !navigator.serviceWorker || new URLSearchParams(location.search).get('coi') === '0') return false;
+  if (sessionStorage.getItem('pisco-coi')) return false;   // (tried once in this tab: the problems are said instead)
+  sessionStorage.setItem('pisco-coi', '1');
+  await navigator.serviceWorker.register(new URL('coi-sw.js', import.meta.url), { scope: new URL('./', import.meta.url).pathname });
+  await navigator.serviceWorker.ready; location.reload(); return true;
+}
 export function problems({ jspi = true } = {}) {
   const p = [];
   if (!window.isSecureContext) p.push(`this page is not a secure context (${location.protocol}//${location.host}): shared memory needs HTTPS, or localhost`);

@@ -18,7 +18,7 @@ import { startBackend } from '../gpu/backend.js';
 import { fetchImage, blobPath } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { openPageState } from './state.js';
-import { problems, sharedMemory, explain } from './support.js';
+import { problems, sharedMemory, explain, isolate } from './support.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 // the page's own channel with its workers (each worker is told its name): two tabs of one origin do not hear each other
@@ -303,6 +303,7 @@ bus.onmessage = (e) => {
     storeQueue.then(() => { console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
+if (await isolate()) await new Promise(() => {});   // (loaded again under web/browser/coi-sw.js)
 const missing = problems({ jspi: false });   // (JSPI is asked of a machine only, below)
 if (missing.length) { status.textContent = missing.join('; '); explain(missing); console.log(`pisco: ${missing.join('; ')}`); console.log('pisco exit 125'); }
 else {
