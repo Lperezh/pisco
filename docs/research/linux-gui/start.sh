@@ -8,8 +8,8 @@ t0=$(date +%s)
 # (the window manager: JWM, which brings cairo, glib and librsvg, or WM=twm, only the X libraries)
 apk add -q xorg-server xf86-video-fbdev xf86-input-evdev ${WM:-jwm} xterm font-misc-misc font-cursor-misc xeyes xclock xsetroot font-dejavu fontconfig 2>&1 | tail -3
 echo "apk took $(( $(date +%s) - t0 )) s"
-# (LATIN_FONTS: only the ISO 8859 bitmap fonts, the cursor font and nil2: lifted Xorg's libXfont2 rejects the fonts
-# of two-byte encodings xterm opens (12x13ja, the iso10646 ones), docs/research/linux-gui.md)
+# (LATIN_FONTS: only the ISO 8859 bitmap fonts, the cursor font and nil2: what lifted Xorg loaded before a signal's
+# frame went below x86-64's red zone, docs/research/linux-gui.md; a smaller font load for xterm, for comparisons)
 if [ -n "$LATIN_FONTS" ]; then
   for f in /usr/share/fonts/misc/*.pcf.gz; do case "$f" in *ISO8859*|*/cursor.pcf.gz|*/nil2.pcf.gz) ;; *) rm -f "$f";; esac; done
   mkfontdir /usr/share/fonts/misc
