@@ -25,9 +25,9 @@ import { el, MiB, MB, ms, when } from './ui.js';
 // A replica stays portable (docs/research/state-sync.md): what leaves the page is a plain file, sync's tables dropped,
 // and a plain file that comes in is imported into the replica, never put in its place (sync would replace it with the
 // server's). Both on a scratch file in OPFS, opened with Turso's plain wasm build
-async function onScratch(bytes, fn) {
-  const opfs = await navigator.storage.getDirectory(), name = `pisco-scratch-${Date.now()}.db`;
-  const w = await (await opfs.getFileHandle(name, { create: true })).createWritable(); await w.write(bytes); await w.close();
+async function onScratch(bytes, fn, wal = null) {
+  const opfs = await navigator.storage.getDirectory(), name = `pisco-scratch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.db`;
+  for (const [f, b] of [[name, bytes], [`${name}-wal`, wal]]) if (b) { const w = await (await opfs.getFileHandle(f, { create: true })).createWritable(); await w.write(b); await w.close(); }
   const lib = await import('/npm/agentfs-browser.js'), db = await lib.connect(name);
   try { const r = await fn(await lib.AgentFS.openWith(db), db); await db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); await db.close(); return r === undefined ? new Uint8Array(await (await (await opfs.getFileHandle(name)).getFile()).arrayBuffer()) : r; }
   finally { for (const f of [name, `${name}-wal`]) await opfs.removeEntry(f).catch(() => {}); }
@@ -99,10 +99,16 @@ export async function openPageState({ q, image, log, request, stop = () => {}, r
     if (q.get('room') && q.get('at')) times.fetched = { ms: performance.now() - tp, bytes: st?.networkReceivedBytes || 0 }; }   // (a teleport's: its numbers)
   if (incomingBytes) { await importBytes(afs, incomingBytes, say); await db.push(); incomingBytes = null; }
   times.opened = performance.now() - t;
-  // the file whole, as one SQLite file: its log written into it, then read while the database is closed
   const checkpoint = () => (turso ? db.checkpoint() : db.exec('PRAGMA wal_checkpoint(TRUNCATE)'));
   let closing = Promise.resolve();   // (one at a time: the file is closed while it is read)
-  const whole = () => (closing = closing.catch(() => {}).then(async () => { await checkpoint(); await db.close(); try { return await bytesOf(); } finally { db = await connect(); afs = await open(db); } }));
+  // the file whole, as one SQLite file. A replica: its log written into it (checkpoint), read while it is closed. A
+  // plain file: read as it is, with its log, while it stays open, and the two made one in a scratch copy (a checkpoint of
+  // the open file can wait for ever, and so can closing it, after a large snapshot)
+  const whole = () => (closing = closing.catch(() => {}).then(async () => {
+    if (turso) { await checkpoint(); await db.close(); try { return await bytesOf(); } finally { db = await connect(); afs = await open(db); } }
+    const main = await bytesOf(), wal = await fileOf(`${file}-wal`);
+    return wal?.size ? onScratch(main, () => {}, new Uint8Array(await wal.arrayBuffer())) : main;
+  }));
   const plain = async () => (turso ? plainBytes(await whole()) : whole());
   const cloudPush = async () => { const b = (await db.stats()).networkSentBytes; await db.push(); return (await db.stats()).networkSentBytes - b; };
   const reload = (params) => { const u = new URL(location.href); for (const k of ['fresh', 'at', 'pull', 'push', 'snapshot_on', 'state_url']) u.searchParams.delete(k); for (const [k, v] of Object.entries(params)) if (v === null) u.searchParams.delete(k); else u.searchParams.set(k, v); location.href = u.href; };

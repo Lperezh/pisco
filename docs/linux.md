@@ -444,12 +444,28 @@ What S0 makes possible, as a user meets it: a machine left in one place is opene
 - **A file dropped on the page** (or "Open…") is read first from a copy in OPFS and described: its name, size, app,
   image, how many snapshots, the last one's time and host. A file of another image is refused, as is a file that is not
   a state file. "Continue from it" puts it in place of the page's own file, which is kept as `<file>.previous`.
-- **A share link**: the page pushes its file to the server under a name of its own, `pisco-<name>-<head id>.db`, so the
-  link keeps meaning that snapshot whatever the page does next. The link is the page's address with the image's
-  absolute URL and `&state_url=<the file's URL>`; opened anywhere, the page fetches the file, puts it in OPFS and goes
-  on. The panel draws the link as a QR code (qrcode-generator, MIT, bundled into `out/npm` by `tools/setup-agentfs.sh`).
-- **The terminal**: `pisco run <image> --state <file>` goes on from the file's last snapshot (`--at <id>`: another;
-  `--fresh`: boot), and Ctrl-] keeps the machine in the file and ends the run. `pisco state <file>` prints the tree.
+- **Teleport** (`web/browser/teleport.js`): a click takes a snapshot, stops the machine, puts the file where another
+  device fetches it and shows a link and its QR code, with the bytes and the seconds it took. The page that opens the
+  link goes on from that snapshot and takes the machine's lease (web/state.mjs, `claimLease`); its toast says the
+  bytes fetched and the seconds from the click to its first output, stage by stage. The first page then says "moved to
+  <device>", with **Take back** (the holder snapshots and hands over; this page goes on from there) and **Fork here**
+  (this page goes on from its own last snapshot on a branch of its own). Without `&turso` the file and a small lease
+  record are the server's (`/state/room-<id>.db`, `/state/room-<id>.json`); with `&turso=<a sync server's URL>` they
+  are the replica and its key-value store.
+- **Autosave**: a snapshot every `&autosave=<seconds>` (default 15) while the page is seen, and one when it is
+  hidden, so a tab closed and opened again goes on. Only changed chunks are written: 26 to 45 of 380 for the demo
+  image, 0.3 to 0.5 s.
+- **The timeline** (`web/browser/timeline.js`): every snapshot along the bottom of the page, each branch a colour.
+  Dragging shows the console as it was at each snapshot (the screen kept with it); letting go goes on from there.
+  "Fork into a new tab" copies the file under another name (two tabs cannot hold one file in OPFS) and goes on from
+  the snapshot under the handle there.
+- **What the browser must have** is asked first (`web/browser/support.js`) and said plainly when it is missing: a
+  secure context, cross-origin isolation, SharedArrayBuffer and, for a machine, JSPI. The machine's shared memory asks
+  for its RAM (`SW_MEMORY`, 256 MiB by default) and 256 MiB more, 768 MiB at most, not 4 GiB: a phone may refuse a
+  large maximum.
+- **The terminal**: `pisco run <image> --state <file | a sync server's URL>` goes on from where the machine is (the
+  lease's head, else the newest branch; `--at <id>`: another; `--fresh`: boot), and Ctrl-] keeps the machine in the
+  file and ends the run. `pisco state <file>` prints the tree.
 
 ```sh
 target/release/pisco run out/images/linux --state out/states/pisco-linux.db -- # Ctrl-] keeps it; the same again goes on

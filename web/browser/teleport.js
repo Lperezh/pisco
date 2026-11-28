@@ -101,7 +101,8 @@ export function startTeleport(s) {
       const t = performance.now(), click = Date.now();
       if (!room) { room = [...crypto.getRandomValues(new Uint8Array(4))].map((x) => x.toString(16).padStart(2, '0')).join(''); const u = new URL(location.href); u.searchParams.set('room', room); history.replaceState(null, '', u.href); }
       show(el('h2', { textContent: 'Teleport…' }), el('div', { className: 'dim', textContent: 'a snapshot, then the file where the other device fetches it' }));
-      const snap = await s.snapshot('teleport'); freeze();
+      let snap; try { snap = await s.snapshot('teleport'); } catch (e) { hide(); throw e; }   // (nothing changed: the machine goes on here)
+      freeze();
       const p = await put(), bytes = turso ? snap.pushed?.bytes || 0 : p.bytes;
       await write({ holder: null, offeredBy: device, offeredHost: host, snapshot: snap.id, click, bytes, arrived: null, want: null });
       const link = linkFor(snap.id);
