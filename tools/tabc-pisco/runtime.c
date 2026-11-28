@@ -51,6 +51,14 @@ enum { X_TAG = 13, X_FLAGS = 25, X_FP = 26, X_X87 = 27, X_GS = 28, X_PEND = 29, 
 // x30, sp and pc), fork copies them, exec clears them: so the tag says which CPU a task runs on. x[30]: the address a
 // pending system call returns to (a restart backs pc up by 4 from it).
 #define X64_TAG 0x5049534358363400ull
+// The red zone: x86-64 code may keep data in the 128 bytes below RSP (a leaf function's locals: zlib's inflate_fast),
+// and arm64's kernel puts a signal's frame right below the sp it has. So while a task is out of lifted code its sp
+// is kept 128 bytes lower (RZ in the tag says so; a signal frame, sigreturn and fork carry both): a signal no longer
+// writes over what the interrupted code had there (Xorg's SIGALRM every 20 ms broke inflate: fonts that would not
+// load). Not across rt_sigreturn, whose frame the kernel reads at sp, nor clone or clone3, whose child the kernel
+// gives the stack asked for.
+#define RZ 1ull
+#define RED_ZONE 128
 
 typedef struct Ctx {
   Cpu cpu; jmp_buf exit, root; volatile u64 root_pc, exit_rip; volatile u32 exit_ev;
@@ -69,7 +77,7 @@ static u64 st_unwound, st_runs, st_syscalls, st_polls_out, st_misses, st_faults_
 
 static void load(Cpu *c, const struct kw_regs *k) {
   memset(c, 0, sizeof *c);
-  for (int i = 0; i < 16; i++) c->r[i] = i == RSP ? k->sp : k->x[XR(i)];
+  for (int i = 0; i < 16; i++) c->r[i] = i == RSP ? k->sp + (k->x[X_TAG] & RZ ? RED_ZONE : 0) : k->x[XR(i)];
   memcpy(c->x, k->v, 16 * 16);
   for (int i = 0; i < 8; i++) memcpy(&c->st[i], k->v[16 + i], 16);
   memcpy(c->mm, k->v[24], 64);
@@ -79,7 +87,8 @@ static void load(Cpu *c, const struct kw_regs *k) {
 }
 static void store(const Cpu *c, struct kw_regs *k, u64 rip, u64 rflags) {
   for (int i = 0; i < 16; i++) if (i != RSP) k->x[XR(i)] = c->r[i];
-  k->sp = c->r[RSP]; k->pc = MARK | rip;
+  int exact = k->x[X_PEND] == 15 + 1 || k->x[X_PEND] == 56 + 1 || k->x[X_PEND] == 435 + 1;   // rt_sigreturn, clone, clone3
+  k->sp = c->r[RSP] - (exact ? 0 : RED_ZONE); k->x[X_TAG] = exact ? X64_TAG : X64_TAG | RZ; k->pc = MARK | rip;
   memcpy(k->v, c->x, 16 * 16);
   for (int i = 0; i < 8; i++) memcpy(k->v[16 + i], &c->st[i], 16);
   memcpy(k->v[24], c->mm, 64);
@@ -557,8 +566,8 @@ static u64 fl_a2x(u64 f) {
 // the path's hash, as a hint: taken where it is free (else the kernel's choice, and a lift of its own)
 #define LIB_HASH(k) ((k)->v[30][0])
 #define LIB_FD(k) ((k)->v[30][1])
-static int diag_pending; static s64 diag_fd = -1;
-static int diag_fonts = 0;   // (a diagnosis, 1: the font files programs open, and mmap's failures; how the lifted libXfont2 bug was found)
+static int diag_pending, diag_after; static s64 diag_fd = -1;
+static int diag_fonts = 0;   // (a diagnosis, 1: the font files programs open, a font's reads, the system calls after it, and mmap's failures)
 static void lib_opened(Cpu *c, struct kw_regs *k, u64 path) {
   char p[256]; LIB_HASH(k) = 0;
   if (!user_read(c, path, p, sizeof p, 0)) { unsigned n = 0; while (n < sizeof p && user_read(c, path + n, p + n, 1, 0) && p[n]) n++; if (n == sizeof p) return; p[n] = 0; }
@@ -709,7 +718,9 @@ static void syscall_done(Cpu *c, struct kw_regs *k) {
   if (diag_fonts && (nr == 2 || nr == 257) && diag_pending) { diag_pending = 0; diag_fd = r; logf_("pisco: diag: the font is fd %lld", r); }
   if (diag_fonts && diag_fd >= 0 && (nr == 0 || nr == 17 || nr == 8 || nr == 3) && (s64)R[RDI] == diag_fd) {
     logf_("pisco: diag: %s(fd %lld, 0x%llx) = %lld", nr == 0 ? "read" : nr == 17 ? "pread" : nr == 8 ? "lseek" : "close", diag_fd, nr == 8 ? R[RSI] : R[RDX], r);
-    if (nr == 3) diag_fd = -1;
+    if (nr == 3) { diag_fd = -1; diag_after = 80; }
+  } else if (diag_fonts && diag_after > 0) {   // (and the system calls after the font's close)
+    diag_after--; logf_("pisco: diag: after: %llu(0x%llx, 0x%llx, 0x%llx) = %lld", nr, R[RDI], R[RSI], R[RDX], r);
   }
   if (diag_fonts && (nr == 9 || nr == 25) && r < 0 && r > -4096) logf_("pisco: diag: %s failed: %lld (length 0x%llx)", nr == 9 ? "mmap" : "mremap", r, nr == 9 ? R[RSI] : R[RDX]);
   R[RAX] = (u64)r;
@@ -814,7 +825,7 @@ static u32 run_on_own_stack(u64 cpu_, u64 regs_, u32 (*f)(u64, u64)) {
   sp_set(old); return r;
 }
 EXPORT("pisco_run") u32 pisco_run(u64 cpu_, u64 regs_) { return run_on_own_stack(cpu_, regs_, run_task); }
-EXPORT("pisco_mine") u32 pisco_mine(u64 regs) { return ((struct kw_regs *)(uptr)regs)->x[X_TAG] == X64_TAG; }
+EXPORT("pisco_mine") u32 pisco_mine(u64 regs) { return (((struct kw_regs *)(uptr)regs)->x[X_TAG] & ~RZ) == X64_TAG; }
 static void run_from(Ctx *x, u64 p) {
   Cpu *c = &x->cpu;
   x->root_pc = p;

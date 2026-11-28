@@ -41,8 +41,8 @@ what makes it slow.
   Side by side with the same desktop on arm64 (kwemu): xterm starts in 0.38 to 0.52 s against 0.54 to 0.58, scrolls
   20,000 lines in 1.1 to 1.3 s against 1.6; apk installs it in 23 s against 25. Starting processes is 1.5 times
   slower (`xsetroot` 200 times: 5.3 s against 3.6). The picture costs the kernel's thread 3 to 5 times less than
-  with the SDK's `frame()`. One bug left: lifted Xorg rejects fonts of two-byte encodings (xterm's wide font), so
-  the desktop runs with the Latin fonts only ([Fast](#4-fast)).
+  with the SDK's `frame()`. Lifted Xorg rejected fonts of two-byte encodings (xterm's wide font) until a signal's
+  frame was moved below x86-64's red zone ([Fast](#4-fast)).
 - **JWM on x86-64 too, and a function the lifter missed no longer kills the program.** JWM (cairo, pango,
   harfbuzz, glib) jumped into a libharfbuzz function the lifter had not found; the lifter now finds that kind
   (an address taken in code), and a miss of another kind is lifted again with the address as one more entry,
@@ -189,17 +189,18 @@ code, two thirds of it musl's dynamic linker (`gnu_lookup_filtered`, `find_sym`,
 29 % the kernel, 10 % PISCO's runtime (`mmu_read`, `run_from`, `rt_call`) and 5 % the kernel's `kw_user_addr`,
 which fills PISCO's TLB again in each new address space.
 
-**The fonts.** With all of Alpine's bitmap fonts, lifted Xorg answers xterm's `X_OpenFont` with BadAlloc. The
-runtime's log of the files Xorg opens shows which: after `nil2` and `6x13B` (which load), `12x13ja`, the font xterm
-asks for wide characters, and then the iso10646 ones; every failure of libXfont2's PCF reader returns AllocError,
-whatever the reason. Fonts of one-byte encodings (ISO 8859) load; fonts of two-byte encodings do not, in the lifted
-libXfont2 only (arm64 loads them, and an Xorg run on qemu-user with every client lifted does too). With
-`12x13ja` uncompressed and the runtime logging the reads of it (`diag_fonts` in `runtime.c`), the reader goes
-through the whole file (171 reads of 8 KiB, past the encodings), seeks to the last table (the BDF accelerators),
-reads it and closes the file: what fails is after the tables, in what is built from them, and the font's encoding
-table has 65,536 entries (256 rows of 256), a Latin font's 256. The lifted instruction that goes wrong is not found
-yet (libXfont2 exports none of its reader's symbols); `LATIN_FONTS=1` removes the others so that xterm, whose wide font
-then falls back, runs. Once, with them, Xorg was also gone a few seconds after it started.
+**The fonts (fixed): a signal wrote over the red zone.** With all of Alpine's bitmap fonts, lifted Xorg answered
+xterm's `X_OpenFont` with BadAlloc for the fonts of two-byte encodings (`12x13ja`, the iso10646 ones), never on
+arm64 or with Xorg on qemu-user. A harness that opens fonts through libXfont2 as Xorg does (`xfont2_init`, the font
+path's `open_font`) loaded them lifted, until it got what Xorg has: SIGALRM every few milliseconds (Xorg's smart
+scheduler; `-dumbSched` made the fonts load). Then zlib's `gzread` of `12x13ja.pcf.gz` failed lifted ("invalid
+distance too far back", 106 KB in): a big font takes long enough to decompress for a signal to come in the middle,
+and libXfont2's reader turns any read failure into AllocError. The cause: x86-64 code keeps data in the 128 bytes
+below RSP (the red zone: zlib's `inflate_fast`, a leaf function, keeps its locals there), and arm64's kernel, which
+delivers the signal, puts its frame right below the sp it has: over them. The runtime now keeps an x86-64 task's sp
+128 bytes lower while it is out of lifted code (a bit in its tag says so, so that a signal's frame, sigreturn and
+fork carry it), except across `rt_sigreturn` (whose frame the kernel reads at sp) and `clone` (whose child gets the
+stack asked for). The desktop now runs with every font, and the "Xorg exited once" was likely the same.
 
 **Fixed on the way.** The runtime registered at most 64 programs (a desktop maps more: xterm's 65th library got
 SIGILL); now 1024. The lifter had no 16-bit `idiv` in 64-bit code (libfreetype's `idiv si`: fc-cache got
@@ -266,7 +267,6 @@ on it:
 - **A large library's lift is heavy on the host.** A 3.6 MB library (1.2 million instructions) is 16 units of
   5.5 MB of C, each 1.6 GB and 4 to 50 minutes in clang; four at once on 8 GB had one killed, which ended the lift
   after 37 minutes (lift-side.sh now runs no more compiles than 2 GiB slots available).
-- **Lifted Xorg's two bugs** (above): fonts of two-byte encodings, and one exit.
 - A program loaded with `dlopen` after it has done work waits for its lift (asleep, the others run): lifted Xorg
   waited about a minute for its five modules the first time.
 - PISCO needs the one-CPU kernel; the desktop runs on one CPU.
