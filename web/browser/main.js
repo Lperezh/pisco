@@ -324,8 +324,12 @@ else {
   // an app image: its module, its drive (the file layers, served below <image>/c/) and its settings (exe, registry)
   const image = await imageP;
   if (q.get('image') && !image) { console.log('pisco exit 125'); throw new Error('no image'); }
+  // a machine's programs lifted ahead of time (the config's `lifted`, by the sha256 of their image): fetched and compiled
+  // beside the title's module, loaded by the worker when the machine first meets one (worker.js host.program_image)
+  const liftedP = Promise.all(Object.entries(image?.config.lifted || {}).map(async ([sha, d]) => [sha, await WebAssembly.compile(await (await fetch(image.url + blobPath(d))).arrayBuffer())]));
   const module = image ? image.module : await WebAssembly.compile(await (await fetch(q.get('wasm'))).arrayBuffer());
   console.log(`module: fetched and compiled in ${Math.round((t1 || performance.now()) - t0)} ms (from ${Math.round(t0)} ms after the page started; the GPU ready at ${Math.round(performance.now())} ms)`);
+  const lifted = new Map(await liftedP);
   if (image) { drive = image.drive; folder = image.settings.folder; dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/'; console.log(`image: ${image.settings.name} (manifest ${image.digest})`); }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true });
@@ -376,7 +380,7 @@ else {
       if (restore) { screen = restore.screen || ''; print(screen); status.textContent = `going on from snapshot ${restore.id} (taken by ${restore.from})`; }
     } catch (e) { log(`state: ${e.message} (no snapshots in this run)`); stateUI = null; }
   }
-  boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side };
+  boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side, lifted };
   // (a machine's app runs on one CPU and starts no threads: no pool, whose workers cost memory: tens of MB a phone lacks)
   if (image?.config.os !== 'microvm') for (let i = 0; i < POOL; i++) startPooled(i);
   const compiled = new Map();
