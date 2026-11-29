@@ -665,6 +665,31 @@ second for 12 s, at least four autosaves, the last three each copying less than 
 newest two kept and no chunk stored that no snapshot holds; the run killed between two autosaves, as a closed tab is,
 and a second process goes on from the last one, its counter still counting.
 
+## The clock after a snapshot
+
+The machine's clock has two paces (`rt/microvm-x64/apic.c`). Where someone types (`SW_CONSOLE=tty`: a terminal, the
+page) it is the host's, and an idle machine waits for its next timer. Fed from a pipe it is virtual: an idle machine
+jumps to its next timer at once. Both were kept in the snapshot's memory, with the rest of the runtime's state:
+`mc_paced`, set once at the start from the environment, and the console's end of input, set when the pipe that fed it
+ended. A snapshot taken by a run fed from a pipe went on in a terminal or the page with the virtual clock: the guest's
+uptime ran ahead of the host's by whatever the idle machine could jump. With a shell that sleeps a second at a time,
+`/proc/uptime` moved 10159 to 11037 s in 10 s of the host's (three snapshots, one taken in `call_timer_fn`, one at the
+halt in `default_idle`, one in busybox); with a program that draws its screen, less.
+
+- **What the snapshot's place has to do with it**: nothing, but a virtual clock's snapshots are taken in timer code
+  as often as not (of 11 autosaves of an idle shell, 3 in `hrtimer_interrupt`, `call_timer_fn` and
+  `run_timer_softirq`), where a paced machine's are nearly all at the halt (21 of 23 in `default_idle`, 2 in
+  `hrtimer_interrupt`). A paced machine went on at the host's pace from either place: 10 resumes, 1.001 to 1.013.
+- **The pace is the host's** (`rt_restore`): the environment is read again from the host that goes on
+  (`__wasilibc_initialize_environ`), `mc_paced` is decided from it as at the start (`machine_paced`), and the
+  console's input is open until that host says it ended. The clock goes on from the machine's time, as before.
+  Measured after it: five resumes of a virtual clock's autosaves (two in `run_timer_softirq`, one in
+  `hrtimer_interrupt`, one in `default_idle`, one in busybox) ran 1.002 to 1.008 times as fast as the host; two of a
+  paced run whose pipe had ended (10199 times before), 1.006 and 1.008.
+- **Checked** by `tests/run.sh snapshot`: a machine fed from a pipe that ends autosaves every second; the autosave
+  taken in timer code (or the last) goes on with `SW_CONSOLE=tty`, and the guest's uptime over 10 s is within 5 % of
+  the host's.
+
 ## What it took (S5): the guest's files are AgentFS files
 
 With `SW_9P=<folder>` (and a state file, `SW_STATE`), that folder of the machine's state file is the guest's too: the

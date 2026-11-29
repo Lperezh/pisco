@@ -10,7 +10,8 @@
 TlbEntry mmu_k[4096], mmu_u[4096];
 u8 *ram; u64 ram_size;
 u8 *ram_dirty;
-static inline void dirty(u64 pa, unsigned n) { ram_dirty[pa >> 12] = 1; ram_dirty[(pa + n - 1) >> 12] = 1; }
+// (every page of the range: a device's write, a disk's sector or a 9P answer, may span many)
+static inline void dirty(u64 pa, unsigned n) { memset(ram_dirty + (pa >> 12), 1, (size_t)(((pa + n - 1) >> 12) - (pa >> 12) + 1)); }
 
 void mmu_flush(void) { memset(mmu_k, 0, sizeof mmu_k); memset(mmu_u, 0, sizeof mmu_u); }
 void rt_invlpg(Cpu *c, u64 a) {
