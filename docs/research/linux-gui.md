@@ -187,8 +187,9 @@ How long it takes, from the command to the window drawn (screenshots every 2 s; 
 
 Unlike the X programs (section 4), GTK's start is slower lifted than on kwemu, and not for lack of speed in the
 lifted code: a V8 profile of the guest's worker over the restart is 78 % idle, lifted code 9 %, the runtime 4 %, and
-no miss on the way. The guest waits for something (timers, glycin's loader process and its D-Bus, the runtime's
-0.2 s naps for a prefetch's answer); finding which is the next step.
+no miss on the way. The guest waits for something: not the runtime's 0.2 s naps for an answer from the page (3
+in a restart, logged with `diag_naps`), so timers, or glycin's loader process and its D-Bus; finding which is the
+next step.
 
 `gtk3-widget-factory` (from the same package) shows the two ends of the first tier. Met for the first time, it ran
 on qemu-user: 3 min 46 s of CPU and no window yet, all of GTK emulated twice (qemu-user under kwemu). Started again
