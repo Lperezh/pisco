@@ -86,3 +86,29 @@ SW_STATE=$d/auto.db SW_CONSOLE=tty timeout 600 node web/run-node.mjs $img < <(in
 gone=$(tr -d '\r' < $d/auto2.txt | sed -n 's/^count gone on: \([0-9]*\)$/\1/p' | tail -1)
 [ -n "$gone" ] && [ "$gone" -ge 3 ] || fail "the shell did not go on from its last autosave ($d/auto2.txt)"
 echo "Linux: the snapshot $first KiB gzipped; $n autosaves in 12 s (the machine waited $waits ms), the newest 2 kept ($(cat $d/auto-check.txt)); the last went on in another process (count $gone)"
+
+# ---- Linux: the clock after a snapshot goes on (docs/linux.md#the-clock-after-a-snapshot). A machine fed from a pipe
+# that ends keeps its virtual clock, which jumps from timer to timer when idle, so its snapshots are taken in timer
+# code as often as not; one of them (in a timer interrupt or softirq when there is one) goes on in a process where
+# someone types: there the clock is the host's, and the guest's uptime moves as fast as the host's time ----
+rm -f $d/clock.db*
+printf '%s\n' 'mount -t devtmpfs dev /dev; mount -t proc proc /proc' '(while true; do sleep 1; done) &' 'echo "the shell idles"' |
+  SW_STATE=$d/clock.db SW_AUTOSAVE=1 SW_AUTOSAVE_KEEP=30 SW_CMDLINE="$cmd" timeout 15 node web/run-node.mjs $img > $d/clock1.txt 2>&1
+pcs=$(node tools/state.mjs $d/clock.db --json | node -e 'for (const s of JSON.parse(require("fs").readFileSync(0)).snapshots) console.log(s.id, s.pc.slice(2).padStart(16, "0"))')
+[ -n "$pcs" ] || fail "the machine on its virtual clock took no autosave ($d/clock1.txt)"
+# (each snapshot's place, by the kernel's symbols when they are there: the last function that starts at or below it)
+syms=out/linux/vmlinux; [ -f $syms ] && pcs=$(nm -n $syms | awk '$2 ~ /^[tTwW]$/ { print $1, $3 }' | awk -v pcs="$pcs" '
+  BEGIN { n = split(pcs, p, "\n") } { s[NR] = $1; f[NR] = $2 }
+  END { for (i = 1; i <= n; i++) { split(p[i], a, " "); w = "?"; for (k = 1; k <= NR && s[k] <= a[2]; k++) w = f[k]; print a[1], a[2], w } }')
+pick=$(grep -E ' (hrtimer_|__hrtimer|run_timer|__run_timer|call_timer_fn|tick_|timer_|__sysvec_apic_timer|sysvec_apic_timer|local_apic_timer|handle_softirqs|__do_softirq)' <<< "$pcs" | tail -1)
+[ -n "$pick" ] || pick=$(tail -1 <<< "$pcs")
+read -r id pc fn <<< "$pick"
+input5() ({ sleep 2; printf '%s\n' 'echo U1 $(cat /proc/uptime)'; sleep 10; printf '%s\n' 'echo U2 $(cat /proc/uptime)'; sleep 1
+  printf '%s\n' 'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600 > /dev/null 2>&1; })
+SW_STATE=$d/clock.db SW_SNAPSHOT_AT=$id SW_CONSOLE=tty timeout 120 node web/run-node.mjs $img < <(input5) 2>&1 |
+  while IFS= read -r l; do printf '%s %s\n' "$EPOCHREALTIME" "${l//$'\r'/}"; done > $d/clock2.txt
+grep -q '^[0-9.]* pisco: snapshot .* read from the file in' $d/clock2.txt || fail "the run did not go on from the autosave $id ($d/clock2.txt)"
+rate=$(grep -a '^[0-9.]* U[12] ' $d/clock2.txt | awk '{ t[NR] = $1; u[NR] = $3 } END { if (NR == 2 && t[2] > t[1]) printf "%.3f", (u[2] - u[1]) / (t[2] - t[1]) }')
+[ -n "$rate" ] || fail "the guest's uptime was not read twice ($d/clock2.txt)"
+awk -v r="$rate" 'BEGIN { exit !(r > 0.95 && r < 1.05) }' || fail "gone on from a snapshot at 0x$pc ($fn), the guest's clock ran $rate times as fast as the host's ($d/clock2.txt)"
+echo "Linux: a machine on its virtual clock, snapshotted at 0x$pc ($fn), went on where someone types: its clock ran $rate times as fast as the host's"
