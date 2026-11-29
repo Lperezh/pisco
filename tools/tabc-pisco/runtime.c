@@ -722,7 +722,10 @@ static int translate(Ctx *x, Cpu *c, u64 *a) {
   case 285: AS(47); break; case 295: AS(69); break; case 296: AS(70); break; case 306: AS(267); break; case 309: AS(168); break;
   case 316: AS(276); break; case 317: AS(277); break; case 319: AS(279); break; case 322: AS(281); break; case 324: AS(283); break;
   case 326: AS(285); break; case 435: AS(435); break; case 436: AS(436); break; case 437: AS(437); break; case 439: AS(439); break;
-  default: { static u64 told[32]; static unsigned k; int seen = 0; for (unsigned i = 0; i < k; i++) seen |= told[i] == nr;
+  default:
+    // from 424 up the numbers are the same on every architecture (fchmodat2 452: GTK's file chooser, futex_waitv)
+    if (nr >= 424 && nr < 470) { AS(nr); break; }
+    { static u64 told[32]; static unsigned k; int seen = 0; for (unsigned i = 0; i < k; i++) seen |= told[i] == nr;
     if (!seen) { if (k < 32) told[k++] = nr; logf_("pisco: x86-64 system call %llu is not translated (ENOSYS)", nr); }
     R[RAX] = (u64)-38; return 0; }
   }
