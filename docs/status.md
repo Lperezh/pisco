@@ -339,7 +339,12 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   glycin's Rust image loaders) maps its window; on the way, the lifter bounds Rust's jump tables (a range carried
   back, a table read up to the next object) and the page and supervisor stop waiting on held connections and stale
   locks.
-- **Next**: GTK 3 drawn whole; the network in the page.
+- **Research, x86-64 paths** ([research/x86-paths.md](research/x86-paths.md)): why the lifted path is rough (a
+  compiler in the run path, translation that must be complete, a foreign system-call ABI), why a lifted kernel is
+  not a CPU, and the direction: an x86-64 front end in kwemu with the x86-64 ABI in the kernel (a fork of unkernel,
+  pinned), unkernel's own SDK and page in tabc's place, the lifter as an optional accelerator for hot functions, a
+  hosted cache for free packages; how a random AppImage runs.
+- **Next**: the fork measured against our fixtures, the desktop and the benchmarks (x86-paths.md, Phase 0).
 
 ## Known limits
 

@@ -374,6 +374,8 @@ on it:
 - **Defer KVM, FEX and Box64, libkrun, native relinking** for the browser: none runs there. They belong to a native
   host, which [hosts.md](../hosts.md) already weighs.
 
+What came of these points, and of the lifter's place once an emulator runs x86-64: [x86-paths.md](x86-paths.md).
+
 ## Limits
 
 - **The first run of a large x86-64 install is slow either way.** On qemu-user under kwemu a heavy program crawls

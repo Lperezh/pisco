@@ -1,0 +1,213 @@
+---
+date: 2026-11-29
+sources:
+  ours: this branch (conductor/linux-gui): docs/research/linux-gui.md, docs/research/tabc-pisco.md
+  unkernel: https://github.com/pithings/unkernel at df6d726 (248 commits, 25 open issues, 21 open PRs read)
+  unkernel-x64: https://github.com/JeremySu0818/unkernel branch x64-main at a95bde5 (issue 92 upstream)
+status: research and a decision; nothing here is measured on the new base yet (Phase 0 below does that)
+---
+
+# x86-64 in the tab: an emulator underneath, the lifter as an optional cache on top
+
+The GTK runs of [linux-gui.md](linux-gui.md) raised four questions. Why is the lifted path rough (a big program's
+first run takes minutes to hours, and each new program needed lifter or runtime work, while arm64 on kwemu just
+worked)? Was the lifted kernel (microvm-x64) the answer? What is special about aarch64? How would a random AppImage
+run? This page answers them and records the direction taken.
+
+## Short answer
+
+- **One cause.** PISCO is an ahead-of-time compiler doing a CPU's job. A CPU runs whatever bytes it meets; a
+  compiler must find and translate everything first. The slow first run, the crashes on code the lifter missed and
+  the fixes per program all come from that.
+- **aarch64 is not special and is not run natively.** kwemu is an aarch64 emulator (an interpreter and a JIT) in a
+  kernel that speaks arm64's system-call ABI. x86-64 can run the same way: kwemu's core is ISA-neutral, unkernel's
+  maintainers have scoped an x86-64 front end, and a fork has built one.
+- **microvm-x64 was not the answer.** Lifting a kernel does not make a CPU: programs on it are still x86-64 bytes
+  that need an executor, and there the executor is a lookup of lifted functions.
+- **Direction.** An x86-64 front end in kwemu and a kernel with the x86-64 ABI underneath (the fork, pinned);
+  unkernel's own SDK and page around it, not tabc; our lifter kept only where it measurably pays, as optimized
+  modules for hot functions that are never required to run; a hosted cache of such modules for free packages.
+- **AppImages.** aarch64 ones run today. x86-64 ones run today through box64 on a glibc guest, slowly at start;
+  on the x86-64 front end they are ordinary programs.
+
+## 1. Why the lifted path is rough
+
+Measured on this branch (4 cores, 8 GB):
+
+- **A lift takes minutes to hours.** busybox 55 s; libcrypto 7.5 min; harfbuzz 6.5 min; libglycin 15 min; libgtk-3
+  37 min; libstdc++ is 121 MB of C.
+- **The fallback is double emulation.** On qemu-user under kwemu, `update-mime-database` took 10 min and
+  gtk3-widget-factory used 3 min 46 s of CPU without showing a window.
+- **Code the lifter did not find** is SIGILL, or a whole lift again (15 min) and a shallow lift (1 to 30 s) while
+  the task sleeps: gtk3-demo's first start took between 27 s and 4 min.
+- **Size.** A module is up to 30 times the x86-64 code (libglycin: 2 MB, a 77 MB module); Chrome's tab died four
+  times (V8 out of memory).
+- **Work per program.** GTK 3 needed about twelve fixes across lifter, runtime, page and supervisor.
+- **Once lifted** it is faster than arm64 on kwemu on loops (FNV 1.8 times, memory 2.6, float 4.8) and level or
+  slower on call-heavy code and on GTK's start (5 to 7 s against 4 to 5).
+
+Three independent causes:
+
+| Cause | In PISCO | On kwemu |
+| --- | --- | --- |
+| A compiler in the run path | x86 to C to clang -O2: about 2 KB of code per second | a block decoded when first run |
+| Translation complete before running | static discovery misses indirect targets | only what executes is translated |
+| A foreign system-call ABI | `translate()` converts to arm64's by hand | programs call the kernel's own ABI |
+
+The third has a long tail. Reading `translate()` found gaps no program had met yet: `time()` answers ENOSYS;
+`getdents`, `fanotify`, `setns` and `process_vm_readv` are missing; `openat2`'s flags are not converted; a signal
+handler gets arm64's `ucontext`; there is no vDSO, `AT_HWCAP` or `AT_PLATFORM`; glibc's IFUNC symbols are not
+entries; and a program that generates code at run time (V8, Java, LuaJIT) gets SIGILL.
+
+## 2. What is and is not special about aarch64
+
+"arm64 runs without translation" meant: no ahead-of-time translation and no system-call translation. Its
+instructions are still emulated.
+
+- **kwemu** is an aarch64 CPU written in Zig, linked into the kernel. A block is decoded once into compact ops,
+  run by an interpreter (250 to 300 million guest instructions a second), and compiled to a wasm module once it has
+  run 2^17 instructions (1.6 to 2.3 times faster on real work). Stores into code pages are tracked, so programs that
+  generate code work.
+- **Why aarch64** (unkernel's README): "aarch64 is a first-class port of every distribution, so their full, current
+  package archives are available." It is also the easier ISA: fixed 4-byte instructions, flags only when asked, an
+  instruction that announces new code. The front end is about 18,000 lines.
+- **The core is ISA-neutral.** unkernel began with a riscv64 guest and switched on 2026-11-19; the block cache, JIT
+  core, MMU and code tracking sit behind hooks each ISA fills.
+- **What x86-64 adds** (unkernel's `.agents/x64.md`): instructions of variable length that straddle pages, flags
+  written by almost every instruction, no announcement of new code (stores must be tracked), x87, and TSO ordering
+  on SMP when the host is an ARM machine.
+
+Where each design sits (unkernel's own table, with ours added):
+
+| System | Kernel | User code | Per program | Syscall ABI |
+| --- | --- | --- | --- | --- |
+| Whole-machine emulators (v86, QEMU) | emulated | emulated | nothing | native |
+| microvm-x64 (ours) | x86-64 Linux, lifted | lifted | a lift | native x86-64 |
+| tabc with PISCO (ours) | native wasm | lifted; qemu-user meanwhile | a lift | translated by hand |
+| unkernel, aarch64 | native wasm | emulated by kwemu | nothing | native arm64 |
+| unkernel with box64 | native wasm | x86 to arm64 (box64), then kwemu | nothing | box64's layer |
+| **Target** | native wasm | emulated by an x86-64 front end | nothing | native x86-64 |
+
+## 3. Why microvm-x64 was not the answer
+
+Lifting translates one binary before it runs. A lifted kernel is the kernel's own logic as wasm, not something
+that executes other code: when it returns to user mode, the bytes there still need an executor. On microvm-x64
+that is a lookup of lifted functions, which is why [status.md](../status.md)'s K10 to K13 read "a program no build
+lifted is lifted when it first runs".
+
+"Lift the base and everything on top runs" is true of an emulator. unkernel's split is the right one: the
+kernel's source exists, so it is compiled to wasm; user programs arrive at run time, so they are emulated.
+microvm-x64 has both halves the hard way. It keeps two uses: an unmodified x86-64 kernel with its exact ABI, and
+the machine mode that gave PISCO its run loop.
+
+## 4. What upstream and the fork have (read on 2026-11-29)
+
+- **box64, upstream since 2026-11-25** (`.agents/x64.md`): x86 binaries start through binfmt_misc in the Debian
+  image. Their measurements, as multiples of native aarch64 in the same guest: CoreMark 2.3 (qemu-user 5.8);
+  `python3 -c pass` 6.7 (60); `node -e 0` 25 (58); dash spawning 40 `true` 40 (475). It needs glibc (Alpine stays
+  on qemu-user), some wrapped libraries miss symbols, and TLSDESC is not supported.
+- **A native front end, designed upstream and "Not built"**: a second kwemu front end and an x86-64 user ABI per
+  task in `arch/wasm`.
+- **The fork** (issue 92, opened today; a prebuilt kernel in its release `v0.2.0-261127-3b71fa5-x64.2`): x86-64-v3
+  and i386 on the shared core, an x86-to-wasm JIT, the x86-64 and IA32 Linux ABIs in the kernel as a separate
+  build (one kernel runs x86 user space only), SMP. Its author's numbers on the Node SDK: cold boot to bash 368 ms,
+  `pacman -Q` 229 ms, 4 MiB of SHA-256 85 ms. Nothing of it has been run here yet. A first read found a broad
+  interpreter and ABI, a prototype JIT (arithmetic on memory operands, floating-point SSE, x87 and string
+  operations go to the interpreter), coarse invalidation on SMP, and few end-to-end tests. It is unreviewed and
+  has no SPDX headers: pinned as third-party, never copied in.
+- **The platform**: upstream now has GL (virgl on WebGL2), Vulkan on WebGPU, sound, snapshots and resume, SMP, a
+  Wayland desktop and a data disk. The build this branch pins uses none of them.
+- **For AppImages**: FUSE is in the kernel but listing a directory fails (issue 93); squashfs is off; upstream's
+  page runs an aarch64 AppImage by extracting it once.
+
+## 5. The direction
+
+**Underneath: the fork's x86-64 front end and kernel, pinned.** Any program starts at once, generated code
+included, and the translation layer is gone: the kernel loads x86-64 ELF files and answers x86-64 system calls. If
+upstream lands its own front end (a per-task ABI), we move to it; if the fork does not hold up, the same design is
+written on the ISA-neutral core.
+
+**Around it: unkernel's SDK and page, not tabc.** tabc was the vehicle for the comparison of
+[tabc-pisco.md](tabc-pisco.md); its supervisor, OCI layers over 9p and RAM-backed root are not needed with
+unkernel's images, data disk and desktop.
+
+**On top, where measured: the lifter as an accelerator.**
+
+- It lifts only functions a profile shows hot (unkernel samples guest PCs; the JIT knows hot blocks): the entries
+  were executed, so discovery cannot be wrong.
+- Lifted code is entered at a function's start and leaves anywhere with exact state (a system call, an unknown
+  target, an instruction it lacks, a fault): the emulator goes on. It never resumes mid-function, so the resume
+  tables that inflate modules go.
+- Modules are small, position-independent and keyed by the ELF file's hash.
+- The seam is one hook where the front end decodes a block: a block at a registered function is one op that calls
+  it. Our `Cpu` becomes a view of kwemu's registers, and lifted memory accesses check kwemu's TLB, so code tracking
+  and TLB shootdowns hold.
+- Its case is made on compute (1.8 to 4.8 times kwemu's JIT on loops) and not on a desktop's start, where lifted
+  GTK was no faster than arm64. So it is gated on a profile, and widening the front end's JIT competes with it.
+
+**A hosted cache for free packages.** A lifted module is a derived form of the program and inlines our GPL
+`rt/cpu.h`: the cache is per user by default, and shared only for packages whose licences allow it, after a
+licence review.
+
+Each blocker and what removes it:
+
+| Blocker | Removed by |
+| --- | --- |
+| The first run waits for a lift | the emulator runs it at once |
+| The fallback is double emulation | the native front end |
+| A missed function is SIGILL or a lift again | unknown code is emulated |
+| Each program finds system-call bugs | the kernel speaks x86-64's ABI; `translate()` is deleted |
+| Instruction bugs found by apps | lockstep and differential tests, our fixtures, FEX's 2,291 tests |
+| Code generated at run time cannot run | the emulator tracks code pages |
+| 30 times the size, V8 out of memory | only hot functions lifted, in small modules |
+| One CPU, 2 GiB, no GPU, a root in RAM | SMP, the memory64 kernel, virgl and Vulkan, the data disk |
+
+## 6. A random AppImage
+
+A type-2 AppImage is an ELF runtime (x86-64, rarely aarch64) with a squashfs image appended; the runtime mounts it
+with FUSE and runs `AppRun`. It carries its own GTK or Qt and expects the host's glibc, libstdc++, GL, X11,
+fontconfig, freetype, zlib and ALSA: it needs a glibc guest (Debian) with a small desktop base.
+
+- **The runner**: the image is extracted once onto the data disk, at a path named by the AppImage's sha256 (stable,
+  so cached modules stay valid), and `AppRun` is started with `APPDIR`, `APPIMAGE`, `ARGV0` and `OWD`; the
+  AppImage's own runtime is never run. With a host process beside the page, the host extracts and exports it
+  read-only instead.
+- **aarch64**: runs on kwemu today.
+- **x86-64 today**: box64 on a Debian arm64 guest (2 times native on compute, 7 to 40 at start and on spawning).
+- **x86-64 on the front end**: an ordinary program.
+
+By kind:
+
+| Kind | Handling |
+| --- | --- |
+| C and C++ programs (GTK, Qt, SDL) | `AppRun`; software rendering first, GL with the GPU path |
+| An optional JIT inside (PCRE2, LuaJIT, QML) | left on: the emulator runs generated code |
+| Electron, Chromium | GPU, SMP, more than 2 GiB; its sandbox or `--no-sandbox`; slow; the stretch goal |
+| Java, .NET | the emulator only; they need exact signal contexts, which the x86-64 ABI gives |
+
+## 7. Plan
+
+- **Phase 0, measure (days).** The fork's kernel on unkernel's SDK with Debian and Alpine amd64: our instruction
+  fixtures, `tools/tabc-poc/bench.c`, the X and GTK desktop of linux-gui.md, process spawning, system-call tests;
+  the same binaries run natively as the oracle; box64 on Debian arm64 as baseline; three AppImages; a PC-sample
+  profile. Go on only if it passes the fixtures, draws gtk3-demo within 10 s on a fresh page, stays within 2 times
+  arm64 on kwemu on the benchmark and beats box64 by 3 on spawning.
+- **Phase 1, the x86-64 base.** A pinned build, the corpus as a `tests/run.sh` step, what it finds reported and
+  fixed in the front end. Done when the corpus is green three runs in a row with no fix per program on our side.
+- **Phase 2, the AppImage runner.**
+- **Phase 3, the platform.** GPU, data disk, snapshots (one per app: a second launch is a resume), SMP (off for
+  x86-64 guests on ARM hosts until TSO is handled).
+- **Phase 4, the lifter as accelerator**, only if at least 30 % of samples fall in at most 200 functions that run
+  at least 1.5 times faster lifted; stopped if desktop measures gain less than 1.3 times.
+- **Phase 5, the cache**, per user, then hosted for free packages after the licence review.
+
+What stops: extending `translate()`, whole lifts again on a miss, the qemu-user tier, tabc, and Xorg on the
+framebuffer where upstream's desktop is ahead. `tools/tabc-pisco` stays as it is, the reference for lifted speed.
+
+## Limits of this page
+
+- Nothing here is measured on the fork; its numbers are its author's.
+- The README's "Nothing is interpreted or translated while the app runs" stays true of app images; this work is
+  research beside them.
+- An x86 front end has a debt in the kernel: the kernel's own writes into user memory pass the code tracking, and
+  x86 announces no new code.
