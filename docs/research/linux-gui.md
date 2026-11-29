@@ -182,7 +182,7 @@ How long it takes, from the command to the window drawn (screenshots every 2 s; 
 
 | | arm64, kwemu | x86-64, lifted |
 | --- | --- | --- |
-| first start in a new page, packages installed | about 1 s after `GTK-START` (guest clock) | 27 s (the misses of earlier runs: shallow lifts from the cache, about 30) |
+| first start in a new page | about 1 s after `GTK-START` (guest clock) | 27 s (about 30 misses, shallow lifts cached) |
 | started again in the same page | 4 to 5 s | 9 to 15 s |
 
 Unlike the X programs (section 4), GTK's start is slower lifted than on kwemu, and not for lack of speed in the
