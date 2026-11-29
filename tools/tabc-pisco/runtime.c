@@ -693,6 +693,10 @@ static int translate(Ctx *x, Cpu *c, u64 *a) {
     break; }
   case 232: case 281:                                               // epoll_wait, epoll_pwait: fewer events, so that 16 bytes each fit
     AS(22); a[2] = p[2] * 12 / 16; if (!a[2] && p[2]) a[2] = 1; if (nr == 232) { a[4] = 0; a[5] = 8; } break;
+  // System V IPC (the same structures on both): shared memory (MIT-SHM: GTK, cairo), semaphores, message queues
+  case 29: AS(194); break; case 30: AS(196); break; case 31: AS(195); break; case 67: AS(197); break;   // shmget, shmat, shmctl, shmdt
+  case 64: AS(190); break; case 65: AS(193); break; case 66: AS(191); break; case 220: AS(192); break;  // semget, semop, semctl, semtimedop
+  case 68: AS(186); break; case 69: AS(189); break; case 70: AS(188); break; case 71: AS(187); break;   // msgget, msgsnd, msgrcv, msgctl
   // the rest that are only renumbered
   case 73: AS(32); break; case 75: AS(83); break; case 76: AS(45); break; case 93: AS(55); break;
   case 94: SH(54); a[4] = 0x100; break;                             // lchown -> fchownat(AT_SYMLINK_NOFOLLOW)
