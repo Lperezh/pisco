@@ -38,11 +38,12 @@ what makes it slow.
 - **The x86-64 desktop, lifted, and faster than arm64 on kwemu where programs run.** Xorg, twm, xterm, xeyes and
   xclock, all x86-64 and lifted; typed into xterm, `uname -m` answers `x86_64`:
   ![twm, xterm, xeyes and xclock, x86-64, lifted](../img/linux-gui-x86-64.png)
-  Side by side with the same desktop on arm64 (kwemu): xterm starts in 0.38 to 0.52 s against 0.54 to 0.58, scrolls
-  20,000 lines in 1.1 to 1.3 s against 1.6; apk installs it in 23 s against 25. Starting processes is 1.5 times
-  slower (`xsetroot` 200 times: 5.3 s against 3.6). The picture costs the kernel's thread 3 to 5 times less than
-  with the SDK's `frame()`. Lifted Xorg rejected fonts of two-byte encodings (xterm's wide font) until a signal's
-  frame was moved below x86-64's red zone ([Fast](#4-fast)).
+Side by side with the same desktop on arm64 (kwemu): xterm starts in 0.38 to 0.52 s against 0.54 to 0.58, scrolls 20,000
+lines in 1.1 to 1.3 s against 1.6; apk installs it in 23 s against 25. Starting processes was 1.5 times slower
+(`xsetroot` 200 times: 5.3 s against 3.6); with Xorg drawing into the framebuffer itself (`ShadowFB` off) it is 2.6 s
+against 3.2, and the lifted desktop is ahead on every measure ([Fast](#4-fast)). The picture costs the kernel's thread 3
+to 5 times less than with the SDK's `frame()`. Lifted Xorg rejected fonts of two-byte encodings (xterm's wide font)
+until a signal's frame was moved below x86-64's red zone ([Fast](#4-fast)).
 - **JWM on x86-64 too, and a function the lifter missed no longer kills the program.** JWM (cairo, pango,
   harfbuzz, glib) jumped into a libharfbuzz function the lifter had not found; the lifter now finds that kind
   (an address taken in code), and a miss of another kind is lifted again with the address as one more entry,
