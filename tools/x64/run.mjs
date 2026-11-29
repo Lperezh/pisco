@@ -18,8 +18,10 @@ const vm = await sdk.createKernel(options);
 const boot = performance.now() - t0;
 const t1 = performance.now();
 const r = await vm.exec("/bin/sh", ["-c", a.slice(at + 1).join(" ")], { user: "root" });
-process.stdout.write(r.stdout);
-if (r.stderr) process.stderr.write(r.stderr);
+// (wait for the writes: process.exit drops what a pipe has not taken yet)
+const put = (stream, text) => new Promise((done) => stream.write(text, done));
+await put(process.stdout, r.stdout);
+if (r.stderr) await put(process.stderr, r.stderr);
 console.error(`exit ${r.exitCode}${r.signal ? " signal " + r.signal : ""}, boot ${boot.toFixed(0)} ms, command ${(performance.now() - t1).toFixed(0)} ms`);
 await vm.stop?.();
 process.exit(r.exitCode ?? 1);

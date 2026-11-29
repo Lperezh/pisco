@@ -27,7 +27,8 @@
 #            records it again). Then its image, built by `pisco build` and run by `pisco run`, must print the same
 #   x64      tests/x64.sh: our x86-64 test programs (linux-hello, linux-proc, avx one check at a time, bench and the
 #            reductions in tools/x64/repro) on the fork of unkernel with an x86-64 front end, against their native runs
-#            (docs/research/x86-paths.md); tools/x64/setup.sh fetches it; not a default step
+#            (docs/research/x86-paths.md); tools/x64/setup.sh fetches it (KERNEL=: another build, ours from
+#            tools/x64/build-kernel.sh); not a default step
 #   avx      tests/avx.sh: fixtures/avx (AVX, AVX2, FMA and BMI, built for Zen 2 with musl) lifted, its results against
 #            what it printed on the CPU (fixtures/avx/expected.txt); skipped without musl
 #   cowsay   cowsay on perl (docs/cowsay.md), when tools/build-cowsay.sh has built its root into out/cowsay: its image

@@ -253,6 +253,47 @@ For the conditions of Phase 0: it does not pass the fixtures, and it is not with
 A report of both bugs and the slow paths for the fork, to be posted on unkernel's issue 92:
 [x86-paths/fork-report.md](x86-paths/fork-report.md).
 
+## 9. Our fork: floating point (2026-11-29)
+
+The fork's head (`e284152`, a day after the release above) fixes both bugs; with it every program of
+`tests/run.sh x64` prints what it prints natively. What is left is speed, and the largest gap was floating point.
+Scalar SSE arithmetic (`addss`, `mulsd` and the rest) left the decoded tier for the reference executor, one
+instruction at a time, with IEEE arithmetic done in software; the JIT could not compile it. `bench.c`'s float
+part took 55.6 s, where aarch64 on kwemu takes 626 ms.
+
+**Our fork** is that commit with the patches in `tools/x64/patches`; we keep them here because we cannot host a
+fork on GitHub yet. `tools/x64/build-kernel.sh` applies them and builds the kernel with the fork's own
+`kernel/build.sh`; the build is reproducible (two builds, the same sha256). `KERNEL=<the bundle> tests/run.sh x64`
+tests it. The first patch:
+
+- `movss` and `movsd` (loads, stores, moves between registers) become ops of the decoded tier, and so do `addss`,
+  `subss`, `mulss`, `divss` and their `sd` forms (register operands, VEX encodings too; memory operands, legacy
+  encodings).
+- The JIT computes them with wasm's own float arithmetic whenever that gives the x86 result. That needs:
+  - MXCSR at its default (round to nearest, every exception masked, no DAZ or FTZ), with the inexact flag already
+    set, so there is no flag to raise;
+  - no denormal input;
+  - a normal result, or an exact zero.
+
+  Otherwise the JIT hands the instruction back to the interpreter, which runs the software version. These are the
+  guards kwemu's aarch64 JIT uses. With an exception unmasked, the interpreter sends the instruction to the
+  reference executor, which raises `#XM` exactly.
+- `tools/x64/repro/fpscalar.c` checks the results and MXCSR flags against the CPU. It runs every pair of 16 edge
+  values (zeros, denormals, infinities, quiet and signalling NaNs, the largest and smallest normals) through every
+  form, under seven MXCSR settings. It is in the fork's own suite too (`zig build test -Dkwemu-arch=x64`), which
+  passes with it in all seven of its modes (native, wasm, the JIT with and without SIMD, lockstep against the
+  reference) and with its 42 unit tests.
+
+| Work | The fork's head | With the patch | Upstream, aarch64 | Native |
+| --- | --- | --- | --- | --- |
+| `bench.c` float, 4x4 transform of 8x1M | 55.6 s | 1.8 s | 626 ms | 37 ms |
+| `float.c`, 65,536 vectors, 8 passes | 4.06 s | 0.66 s | | 4 ms |
+
+The integer parts did not change (heapsort, random loads: within the run-to-run spread on this machine, which
+was 30 % this evening). Still slow, and next for the fork: SHA-NI (`sha256sum` of 4 MiB in 5.3 s), the copy loop
+of `head` (3 s for 4 MiB), packed float (`addps`, `mulpd`), compares and conversions (`ucomisd`, `cvtsi2sd`,
+`cvttsd2si`). Then the desktop on an amd64 image (the fork builds Debian for arm64 only).
+
 ## Limits of this page
 
 - Section 8 is our test programs and busybox on one machine; the fork's other numbers are its author's.

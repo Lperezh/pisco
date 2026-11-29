@@ -347,7 +347,11 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
 - **Research, the fork measured** (x86-paths.md, section 8; `tests/run.sh x64`): it boots on unkernel's SDK and runs
   our process and libc tests as natively; two bugs reduced to small programs (scalar SSE arithmetic reads 16 bytes;
   `vdpps` and `vtestps` missing), integer code at 1.4 to 2.8 times aarch64's time, SHA-NI at about 1 MB/s.
-- **Next**: the two bugs fixed (reported upstream, or in a fork of ours); a Debian amd64 image and the desktop on it.
+- **Research, our fork** (x86-paths.md, section 9; `tools/x64/build-kernel.sh`, `tools/x64/patches`): the fork's
+  head fixes both bugs and passes `tests/run.sh x64`. Our patch on it runs scalar SSE float in the decoded tier and
+  the JIT, with wasm float arithmetic where it is the x86 result: `bench.c`'s float part takes 1.8 s instead of
+  55.6 s (aarch64: 0.6 s). It is checked against the CPU on edge values and passes the fork's own suite.
+- **Next**: SHA-NI, the copy loop and packed float in the fork; a Debian amd64 image and the desktop on it.
 
 ## Known limits
 
