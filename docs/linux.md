@@ -574,7 +574,7 @@ are taken every few seconds without anyone asking (autosaves). Measured on this 
 builds, so the times are high and vary), Node 24 and headless Chrome.
 
 - **The runtime marks the pages it writes** (`rt/microvm-x64/mmu.c`, `ram_dirty`): every write that is not a TLB
-  hit is marked, and a TLB entry lets a page be written only once it is marked, so a page read since the last snapshot
+  hit is marked (every page it covers: a device writes a buffer of many pages with one `phys_write`), and a TLB entry lets a page be written only once it is marked, so a page read since the last snapshot
   misses once on its first write. After a snapshot the marks are cleared and the TLBs flushed; a restore does the
   same. `rt_snapshot_plan(chunk, all)` tells the host, for each chunk of the module's memory, whether it is as it was
   (RAM, no page written), zeros, or to be copied: a SIMD scan of what may have changed, and of the runtime's own memory
