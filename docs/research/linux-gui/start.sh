@@ -59,6 +59,10 @@ Section "Screen"
   Device "fb"
 EndSection
 CONF
+# (SHADOWFB, default off: Xorg draws into /dev/fb0 itself, with no copy from a buffer of its own: libshadow's copy
+# of each repainted area was 45 % of a lifted xsetroot loop; SHADOWFB=on for the driver's default)
+SHADOWFB=${SHADOWFB:-off}
+[ -n "$SHADOWFB" ] && sed -i "s|  Option \"fbdev\" \"/dev/fb0\"|&\n  Option \"ShadowFB\" \"$SHADOWFB\"|" /etc/X11/xorg.conf
 t0=$(date +%s)
 # (XORG_ARGS: more of Xorg's options, -dumbSched for one; XORG_QEMU: Xorg on qemu-user, the x86-64 oracle)
 X=Xorg; [ -n "$XORG_QEMU" ] && X="/.pisco/qemu-x86_64 /usr/libexec/Xorg"

@@ -189,6 +189,26 @@ code, two thirds of it musl's dynamic linker (`gnu_lookup_filtered`, `find_sym`,
 29 % the kernel, 10 % PISCO's runtime (`mmu_read`, `run_from`, `rt_call`) and 5 % the kernel's `kw_user_addr`,
 which fills PISCO's TLB again in each new address space.
 
+**Measured again with every font, and Xorg without its shadow buffer.** The same desktop on both (twm, all of
+Alpine's bitmap fonts now that they load lifted), `bench.sh` on a machine otherwise idle:
+
+| | arm64, kwemu | x86-64, PISCO (lifted) |
+|---|---|---|
+| `apk add` of the desktop (packages cached) | 32 s | 26 s |
+| xterm start (after the first) | 0.67 to 0.75 s | 0.63 to 0.81 s |
+| xterm, `seq 1 20000` scrolled through it | 1.70 to 1.90 s | 1.21 to 1.87 s |
+| `xsetroot` 200 times | 3.5 s | 6.0 s |
+| the same three with `ShadowFB` off: xterm start | 0.68 to 0.75 s | 0.54 to 0.64 s |
+| xterm scroll | 1.79 to 1.81 s | 1.19 to 1.39 s |
+| `xsetroot` 200 times | 3.2 s | 2.6 s |
+
+A profile of the lifted `xsetroot` loop (`prof.mjs`) had 45 % of the kernel's worker in one function of Xorg's
+`libshadow`: the copy of each repainted area from Xorg's own buffer to `/dev/fb0` (a whole screen, each time the
+root window is painted). With `Option "ShadowFB" "off"` the fbdev driver draws into the mapped framebuffer itself,
+and the copy is gone; `start.sh` now does that (`SHADOWFB=on` for the driver's default). With it the lifted
+desktop is faster than kwemu's on all three: 1.1 to 1.4 times on the start, 1.3 to 1.5 on the scroll, 1.2 on
+`xsetroot`.
+
 **The fonts (fixed): a signal wrote over the red zone.** With all of Alpine's bitmap fonts, lifted Xorg answered
 xterm's `X_OpenFont` with BadAlloc for the fonts of two-byte encodings (`12x13ja`, the iso10646 ones), never on
 arm64 or with Xorg on qemu-user. A harness that opens fonts through libXfont2 as Xorg does (`xfont2_init`, the font
