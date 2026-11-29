@@ -4,7 +4,7 @@ sources:
   ours: this branch (conductor/linux-gui): docs/research/linux-gui.md, docs/research/tabc-pisco.md
   unkernel: https://github.com/pithings/unkernel at df6d726 (248 commits, 25 open issues, 21 open PRs read)
   unkernel-x64: https://github.com/JeremySu0818/unkernel branch x64-main at a95bde5 (issue 92 upstream)
-status: research and a decision; nothing here is measured on the new base yet (Phase 0 below does that)
+status: research and a decision; first measurements on the fork in section 8
 ---
 
 # x86-64 in the tab: an emulator underneath, the lifter as an optional cache on top
@@ -204,9 +204,42 @@ By kind:
 What stops: extending `translate()`, whole lifts again on a miss, the qemu-user tier, tabc, and Xorg on the
 framebuffer where upstream's desktop is ahead. `tools/tabc-pisco` stays as it is, the reference for lifted speed.
 
+## 8. First measurements on the fork (2026-11-29)
+
+`tools/x64/setup.sh` fetches the fork's x86-64 kernel (its release `v0.2.0-261127-3b71fa5-x64.2`, checked by
+sha256), unkernel's SDK from npm at the same base commit, and builds our test programs static with musl;
+`tools/x64/run.mjs` runs one command in a guest. On Node 24, one CPU, 2 GiB, the kernel's own base system
+(busybox), against upstream's aarch64 kernel from the same SDK and against the same binaries run natively:
+
+| Check | The fork, x86-64 | Upstream, aarch64 | Native |
+| --- | --- | --- | --- |
+| The fork's kernel on upstream's SDK | boots: `uname -m` x86_64, 135 to 190 ms | 140 to 160 ms | |
+| `fixtures/linux-hello` | as native (the lines naming the machine apart) | cannot run it | |
+| `fixtures/linux-proc` (fork, pipes, exec, signals) | as native | cannot run it | |
+| `fixtures/avx` (120 checks against a CPU) | 40 pass, then SIGILL at `vinsertf128` | cannot run it | 120 |
+| `bench.c`, fib(32) | 130 ms | 53 ms (its arm64 build) | 8 ms |
+| `bench.c`, FNV over 64 MB | SIGSEGV after 65 s | 423 ms | 140 ms |
+| 40 `true` from a shell loop, above an empty command | about 110 ms | about 50 ms | |
+| `head -c 4M /dev/zero \| sha256sum` | 10.7 s | 0.76 s | |
+
+(The aarch64 numbers for `bench.c` are those of [tabc-pisco.md](tabc-pisco.md); lifted there, fib is 72 ms and
+FNV 236 ms.)
+
+What this says, for the conditions of Phase 0:
+
+- **It works as designed where it works**: the kernel loads x86-64 ELF files itself, with no loader, no lift and no
+  translation layer of ours, and upstream's SDK runs it unchanged.
+- **It does not pass the fixtures**: an AVX instruction it lacks (it advertises AVX2 in `/proc/cpuinfo`, so a
+  program built for it takes that path), and a crash in a plain loop over 64 MB.
+- **It is not within 2 times of aarch64**: 2.5 times slower on calls, 14 times on SHA-256 through a pipe (the
+  issue's 85 ms for 4 MiB was not what this run saw).
+
+Both failures are to be reduced to small programs and reported to the fork before anything is built on it; the
+stop condition of Phase 0 stands until they are fixed there, or in a front end of ours.
+
 ## Limits of this page
 
-- Nothing here is measured on the fork; its numbers are its author's.
+- Section 8 is one first run of four programs; the fork's other numbers are its author's.
 - The README's "Nothing is interpreted or translated while the app runs" stays true of app images; this work is
   research beside them.
 - An x86 front end has a debt in the kernel: the kernel's own writes into user memory pass the code tracking, and
