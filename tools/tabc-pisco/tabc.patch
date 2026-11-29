@@ -863,10 +863,10 @@ index 43e2039..1b94adc 100644
  // How a container is doing. The states are the status dot's colours
 diff --git a/page/pisco.js b/page/pisco.js
 new file mode 100644
-index 0000000..0dfdab4
+index 0000000..54e9b9f
 --- /dev/null
 +++ b/page/pisco.js
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,280 @@
 +// PISCO in tabc's guest: an amd64 image's programs run as lifted wasm (PISCO's lifter: x86-64 to C to wasm, ahead
 +// of time), as ordinary tasks of the same unkernel kernel, instead of under an emulator.
 +//
@@ -1029,7 +1029,7 @@ index 0000000..0dfdab4
 +      if (!r.ok) { log(`could not lift it again: ${await r.text()}`); job.state = 0; return; }
 +      const m = await WebAssembly.compile(await r.arrayBuffer());
 +      modules.set(sha, () => Promise.resolve(m));
-+      loadSide(m, `p_${sha.slice(0, 16)}`);
++      loadSide(m, `p_${sha.slice(0, 16)}`); forgetShallow(sha);
 +      log(`${sha.slice(0, 16)} lifted again in ${((performance.now() - t) / 1000).toFixed(1)} s, registered`);
 +      job.state = 1;
 +    })().catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); job.state = 0; });
@@ -1066,11 +1066,15 @@ index 0000000..0dfdab4
 +    for (const p of parts) { all.set(p, k); k += p.length; }
 +    return hex(await crypto.subtle.digest("SHA-256", all));
 +  };
++  // a whole module registered takes the place of the program's shallow ones in the runtime (rt_program_register):
++  // they are forgotten here too, and a task that misses at one of their addresses again gets one again (it was told
++  // "done" by the old one and met no function: gtk3-demo's second start, after libglycin was lifted again)
++  const forgetShallow = (sha) => { for (const k of [...shallows.keys()]) if (k.startsWith(`${sha}@`)) shallows.delete(k); };
 +  const lastEntry = (entries) => new DataView(entries.buffer).getBigUint64(entries.length - 8, true).toString(16);
 +  const load = async (sha, image, entries) => {
 +    const m = await (modules.get(sha)?.() ?? lift(sha, image, entries, true));
 +    if (!m) return 0;
-+    loadSide(m, `p_${sha.slice(0, 16)}`);
++    loadSide(m, `p_${sha.slice(0, 16)}`); forgetShallow(sha);
 +    registered.add(sha);
 +    log(`program ${sha.slice(0, 16)} registered (${ms()})`);
 +    return 1;
