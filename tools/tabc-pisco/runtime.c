@@ -613,6 +613,9 @@ static u64 lib_address(struct kw_regs *k, u64 fd) {
   if (!LIB_HASH(k) || LIB_FD(k) != fd) return 0;
   return 0x100000000000ull + ((LIB_HASH(k) >> 8) % 65536) * 0x10000000ull;   // a 256 MiB slot of 16 TiB, below 2^45
 }
+// epoll_wait's events in the kernel's layout, below the stack (under epoll_ctl's scratch): up to 64 of 16 bytes
+enum { EPOLL_BELOW = 64 };
+#define EPOLL_SCR(n) ((R[RSP] - 2048 - 16 * (u64)(n)) & ~15ull)
 static int translate(Ctx *x, Cpu *c, u64 *a) {
   u64 nr = R[RAX], p[6] = { R[RDI], R[RSI], R[RDX], R[10], R[8], R[9] };
   long n = -1;
@@ -694,8 +697,15 @@ static int translate(Ctx *x, Cpu *c, u64 *a) {
     u64 scr = (R[RSP] - 1024) & ~15ull; AS(21);
     if (p[3]) { u8 e[12]; u64 g[2] = {0}; mmu_read(c, mmu_u, p[3], 12, p[3], e); memcpy(g, e, 4); memcpy(&g[1], e + 4, 8); mmu_write(c, mmu_u, scr, 16, scr, g); a[3] = scr; }
     break; }
-  case 232: case 281:                                               // epoll_wait, epoll_pwait: fewer events, so that 16 bytes each fit
-    AS(22); a[2] = p[2] * 12 / 16; if (!a[2] && p[2]) a[2] = 1; if (nr == 232) { a[4] = 0; a[5] = 8; } break;
+  case 232: case 281:                                               // epoll_wait, epoll_pwait
+    // (a few events: the kernel's 16-byte ones below the stack, copied as 12-byte ones after; more: in place, fewer
+    // of them so that 16 bytes each fit. In place, one event was 16 bytes in a 12-byte struct: libmount's
+    // mnt_new_monitor waits for one, on its stack, and its canary went: gtk3-widget-factory stopped in
+    // __stack_chk_fail)
+    AS(22); if (p[2] <= EPOLL_BELOW) a[1] = EPOLL_SCR(p[2]); else a[2] = p[2] * 12 / 16;
+    if (nr == 232) { a[4] = 0; a[5] = 8; } break;
+  case 441:                                                         // epoll_pwait2: the same events
+    AS(441); if (p[2] <= EPOLL_BELOW) a[1] = EPOLL_SCR(p[2]); else a[2] = p[2] * 12 / 16; break;
   // System V IPC (the same structures on both): shared memory (MIT-SHM: GTK, cairo), semaphores, message queues
   case 29: AS(194); break; case 30: AS(196); break; case 31: AS(195); break; case 67: AS(197); break;   // shmget, shmat, shmctl, shmdt
   case 64: AS(190); break; case 65: AS(193); break; case 66: AS(191); break; case 220: AS(192); break;  // semget, semop, semctl, semtimedop
@@ -772,9 +782,10 @@ static void syscall_done(Cpu *c, struct kw_regs *k) {
   case 72: if (R[RSI] == 3) R[RAX] = fl_a2x((u64)r); break;        // F_GETFL
   case 23: if (R[8]) { u64 scr = (R[RSP] - 1024) & ~15ull, ts[2]; mmu_read(c, mmu_u, scr, 16, scr, ts); ts[1] /= 1000; mmu_write(c, mmu_u, R[8], 16, R[8], ts); } break;
   case 37: { u64 scr = (R[RSP] - 1024) & ~15ull, old[4]; mmu_read(c, mmu_u, scr + 32, 32, scr + 32, old); R[RAX] = old[2] + (old[3] ? 1 : 0); break; }
-  case 232: case 281:                                               // 16-byte events as 12-byte ones, in place
-    for (s64 i = 0; i < r; i++) { u8 g[16]; mmu_read(c, mmu_u, R[RSI] + 16 * i, 16, R[RSI], g); u8 e[12]; memcpy(e, g, 4); memcpy(e + 4, g + 8, 8); mmu_write(c, mmu_u, R[RSI] + 12 * i, 12, R[RSI], e); }
-    break;
+  case 232: case 281: case 441: {                                   // 16-byte events as 12-byte ones
+    u64 from = R[RDX] <= EPOLL_BELOW ? EPOLL_SCR(R[RDX]) : R[RSI];
+    for (s64 i = 0; i < r; i++) { u8 g[16]; mmu_read(c, mmu_u, from + 16 * i, 16, from, g); u8 e[12]; memcpy(e, g, 4); memcpy(e + 4, g + 8, 8); mmu_write(c, mmu_u, R[RSI] + 12 * i, 12, R[RSI], e); }
+    break; }
   }
 }
 void rt_syscall_m(Cpu *c, u64 next, Flags *f) {
@@ -801,7 +812,13 @@ void rt_trap(u64 a) {   // (the lifter's trap: a gap in the code it decoded, or 
   leave(cur, EV_ILLEGAL, a);
 }
 void rt_unimpl(u64 a) { fatal(cur, a, "an instruction that is not lifted"); }
-void rt_hlt(Cpu *c, u64 next) { (void)c; logf_("pisco: hlt in lifted code before 0x%llx (SIGILL)", next); leave(cur, EV_ILLEGAL, next); }
+// (with the return address on top of the stack: musl's a_crash and __stack_chk_fail are a hlt, called from the
+// function that failed)
+void rt_hlt(Cpu *c, u64 next) {
+  u64 ret = 0; user_read(c, R[RSP], &ret, 8, 0);
+  logf_("pisco: hlt in lifted code before 0x%llx, called from 0x%llx (SIGILL)", next, ret);
+  leave(cur, EV_ILLEGAL, next);
+}
 void rt_exc(Cpu *c, u32 vector, u32 err, u64 rip, u64 next) {
   (void)c; (void)err; (void)next;
   static u64 said; if (vector != 3 && said != rip) { said = rip; logf_("pisco: exception %u in lifted code at 0x%llx (SIGILL)", vector, rip); }
