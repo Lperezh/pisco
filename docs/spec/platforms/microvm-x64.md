@@ -26,7 +26,7 @@ An app that may use the machine's network device says `[permissions] network = t
 
 ## Not in the specification
 
-What `pisco` does for this base is its own: `[hints.pisco] programs` and `modules` (programs compiled ahead of time
+What `pisco` does for this base is its own: `[hints.pisco] programs`, `modules` and `lifted` (programs compiled ahead of time
 into the kernel's module, or into modules of their own), lifting a program when it first runs, the disk
 (`SW_DISK`), how the network is given (`SW_NET`), a folder of the machine's state file shared with the guest over 9P
 (`SW_9P`), and a running machine's state as one file: an AgentFS database the run goes on from (`SW_STATE`;
