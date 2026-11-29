@@ -327,13 +327,14 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   with an amd64 image's programs lifted and run as tasks of its own kernel (`kw_run` patched to ask PISCO first),
   programs met for the first time lifted on the host by tabc's supervisor. Against tabc on the same machine and
   browser: compute 1.4 to 4 times faster, processes and memory about level, cold start about level.
-- **Research, a Linux desktop in a tab** ([research/linux-gui.md](research/linux-gui.md), `tools/tabc-pisco`):
-  tabc's page with a display (unkernel's framebuffer and evdev): Xorg, JWM or twm, xterm, xeyes and xclock, arm64
-  on kwemu and amd64 with PISCO. A program not lifted yet starts at once on qemu-user in the guest while the host
-  lifts it (and its libraries) for the next run; a library is lifted once for every program (an address from its
-  path, a canonical image). A signal's frame goes below x86-64's red zone (the lifted Xorg loads every font), a
-  function the lifter missed is lifted again with the task asleep, and the lifter takes an address taken in code as
-  an entry even inside the function it decodes (JWM on x86-64). With Xorg drawing into the framebuffer itself (`ShadowFB` off), the lifted desktop is faster than kwemu's on every measure (xterm's start, its scroll, `xsetroot`).
+- **Research, a Linux desktop in a tab** ([research/linux-gui.md](research/linux-gui.md), `tools/tabc-pisco`): tabc's
+  page with a display (unkernel's framebuffer and evdev): Xorg, JWM or twm, xterm, xeyes and xclock, arm64 on kwemu
+  and amd64 with PISCO. A program not lifted yet starts at once on qemu-user in the guest while the host lifts it (and
+  its libraries) for the next run; a library is lifted once for every program (an address from its path, a canonical
+  image). A signal's frame goes below x86-64's red zone (the lifted Xorg loads every font), a function the lifter
+  missed is lifted again with the task asleep, and the lifter takes an address taken in code as an entry even inside
+  the function it decodes (JWM on x86-64). With Xorg drawing into the framebuffer itself (`ShadowFB` off), the lifted
+  desktop is faster than kwemu's on every measure (xterm's start, its scroll, `xsetroot`).
 - **Next**: the network in the page.
 
 ## Known limits
