@@ -10,6 +10,7 @@
 // host asks which chunks of the memory to copy (rt_snapshot_plan) while the machine waits in host_snapshot.
 #include "machine.h"
 #include <wasm_simd128.h>
+#include <wasi/libc-environ.h>
 
 HOST("snapshot") s32 host_snapshot(u64 pc);              // the machine's memory, as it is now, kept (the chunks rt_snapshot_plan says); it goes on at pc; 1 when taken
 HOST("console_open") void host_console_open(u32 ring);
@@ -70,6 +71,11 @@ void machine_snapshot(Cpu *c, u64 pc) {
 __attribute__((export_name("rt_restore"))) void rt_restore(u64 pc) {
   rt_tls_set(tls);
   dirty_clear();   // (what changes is marked from the snapshot this goes on from)
+  // how the clock goes is this host's, not the one's that took the snapshot: its environment (SW_CONSOLE), and its
+  // input open (a pipe that ended there would leave an idle machine jumping from timer to timer, its clock far ahead)
+  __wasilibc_deinitialize_environ(); __wasilibc_initialize_environ();
+  mc_paced = machine_paced();
+  if (console) console->eof = 0;
   apic_clock_restored();
   if (console) host_console_open((u32)(uptr)console);
   if (mc_trace) rt_log("machine: a snapshot goes on at 0x%llx, the clock at %llu ns", pc, mc.now);
