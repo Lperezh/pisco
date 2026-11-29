@@ -2722,9 +2722,32 @@ fn lift() {
         // tables of absolute addresses in data too: their slots, once a jump through them is found, are no
         // function's entry, and the functions are found again without them (else every case would be a function
         // of its own and the loop around the switch a recursion)
+        // --shallow N: only the --entry functions and what they call, breadth first, up to about N instructions (a
+        // machine's program lifted in seconds for a task that waits, tools/tabc-pisco: the rest is found through
+        // rt_call in the other programs the runtime has, or met as a miss; the whole program is lifted meanwhile)
+        let shallow: Option<usize> = args.iter().position(|a| a == "--shallow").map(|i| args[i + 1].parse().expect("--shallow N"));
+        if let Some(budget) = shallow {
+            let roots: Vec<u64> = args.iter().enumerate().filter(|(_, a)| *a == "--entry")
+                .filter_map(|(i, _)| args.get(i + 1).and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok())).filter(|&e| img.is_code(e)).collect();
+            entries = roots.iter().copied().collect();
+            let mut queue: std::collections::VecDeque<u64> = roots.into_iter().collect();
+            let mut n = 0;
+            while let Some(e) = queue.pop_front() {
+                if funcs.contains_key(&e) { continue; }
+                let (f, calls, _) = decode_func(&img, e, &entries);
+                n += f.insns.len();
+                funcs.insert(e, f);
+                if n >= budget { continue; }
+                for t in calls { if img.is_code(t) && entries.insert(t) { queue.push_back(t); } }
+            }
+            entries.retain(|e| funcs.contains_key(e));
+            // decoded again with every entry known: each function cut where another starts, as a whole lift does
+            funcs.clear();
+            for &e in &entries.clone() { funcs.insert(e, decode_func(&img, e, &entries).0); }
+        }
         let roots = entries.clone();
         let mut slots: BTreeSet<u64> = BTreeSet::new();
-        for _pass in 0..3 {
+        for _pass in 0..if shallow.is_some() { 0 } else { 3 } {
             entries = roots.clone();
             for (va, d, _) in &img.sections {
                 if img.is_code(*va) {

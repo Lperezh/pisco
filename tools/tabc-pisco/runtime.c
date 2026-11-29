@@ -178,11 +178,21 @@ static u64 prog_cur_gen, prog_cur_pgd;
 typedef struct { uptr frame; u64 page, sample; const ProgramDef *p; } FrameSlot;
 static FrameSlot frames[4096];
 static u64 sample_of(const u8 *b) { u64 h = 0xcbf29ce484222325ull; for (int k = 0; k < 16; k++) { u64 w; memcpy(&w, b + 256 * k + 8 * k, 8); h = (h ^ w) * 0x100000001b3ull; } return h; }
+static int same_code(const ProgramDef *a, const ProgramDef *b) {
+  return a->lo == b->lo && a->hi == b->hi && a->pages == b->pages && !memcmp(a->page_hashes, b->page_hashes, 8 * b->pages);
+}
 EXPORT("rt_program_register") void rt_program_register(const ProgramDef *p) {
-  // (a program lifted again, with an entry it missed: the same code, at the same place, takes the place of the one
-  // before; the frames known go)
-  for (unsigned i = 0; i < n_progs; i++)
-    if (progs[i]->lo == p->lo && progs[i]->hi == p->hi && progs[i]->pages == p->pages && !memcmp(progs[i]->page_hashes, p->page_hashes, 8 * p->pages)) { progs[i] = p; memset(frames, 0, sizeof frames); programs_forget(); return; }
+  // The same code at the same place can have several programs: shallow ones (named s_..., a few functions lifted in
+  // seconds for a task that waits), side by side, and the whole one, which takes the place of all of them (and of a
+  // whole one before it: a program lifted again with an entry it missed). The frames known go.
+  int shallow = p->name[0] == 's', placed = 0;
+  for (unsigned i = 0; i < n_progs; i++) {
+    if (!same_code(progs[i], p)) continue;
+    if (shallow ? !strcmp(progs[i]->name, p->name) : !placed) { progs[i] = p; placed = 1; }
+    else if (!shallow) progs[i--] = progs[--n_progs];   // (a shallow one, or a second: gone)
+  }
+  memset(frames, 0, sizeof frames); programs_forget();
+  if (placed) return;
   if (n_progs < MAX_PROGS) progs[n_progs++] = p; else logf_("pisco: more than %d programs", MAX_PROGS);
   programs_forget();
   if (trace) logf_("pisco: program %s registered (0x%llx to 0x%llx, %u functions, %u resume points)", p->name, p->lo, p->hi, p->fn_count, p->resume_count);
@@ -464,6 +474,16 @@ static const ProgramDef *program_at(Cpu *c, u64 pc) {
   return prog_cur;
 }
 static int find(const u64 *v, unsigned n, u64 pc) { unsigned lo = 0, hi = n; while (lo < hi) { unsigned m = (lo + hi) / 2; if (v[m] < pc) lo = m + 1; else hi = m; } return lo < n && v[lo] == pc ? (int)lo : -1; }
+// another program with p's code (shallow ones, tools/tabc-pisco's page) that has a function (or a resume point) at pc
+static const ProgramDef *other_of(const ProgramDef *p, u64 pc, int resume, int *i) {
+  for (unsigned k = 0; k < n_progs; k++) {
+    const ProgramDef *q = progs[k];
+    if (q == p || q->lo != p->lo || q->hi != p->hi || !same_code(q, p)) continue;
+    int j = resume ? find(q->resume_at, q->resume_count, pc) : find(q->fn_addrs, q->fn_count, pc);
+    if (j >= 0) { *i = j; return q; }
+  }
+  return 0;
+}
 // where a poll may leave lifted code for the kernel (its budget, an interrupt) and come back to later: a function's
 // start, or a jump back to a return address (a loop's head), which the function can be entered at. The loop's flags
 // are live there (a carry kept from one turn to the next in libcrypto's bignum loops): the poll hands them over
@@ -480,14 +500,20 @@ static void enter(Cpu *c, u64 pc) {
   if (!p && lift_pending && CLEAN(cur->kr) == 1) first_tier(c, pc);
   if (!p && lift_pending) sleep_retry(c, pc);
   if (!p) fatal(cur, pc, "no lifted program holds the code");
+  const ProgramDef *q;
   if ((i = find(p->fn_addrs, p->fn_count, pc)) >= 0) { p->fn_ptrs[i](c); return; }
+  if ((q = other_of(p, pc, 0, &i))) { q->fn_ptrs[i](c); return; }
   if ((i = find(p->resume_at, p->resume_count, pc)) >= 0) { st_reenter++; c->resume = pc; p->fn_ptrs[p->resume_fn[i]](c); return; }
+  if ((q = other_of(p, pc, 1, &i))) { st_reenter++; c->resume = pc; q->fn_ptrs[q->resume_fn[i]](c); return; }
   // a miss: the lifter did not see this function (an address taken it did not find). The host lifts the program
   // again with it (and keeps it as an entry); meanwhile a clean task goes to qemu-user, another sleeps and asks again
   if (relift_pc != pc && !aux_sp) {
     relift_pc = pc; relift_ask = 1; prog_cur = 0; asked_pc = 0;
     int r = ask_host(c, pc); relift_ask = 0;
-    if (r > 0 && (p = program_at(c, pc)) && (i = find(p->fn_addrs, p->fn_count, pc)) >= 0) { relift_pc = 0; p->fn_ptrs[i](c); return; }
+    if (r > 0 && (p = program_at(c, pc))) {
+      if ((i = find(p->fn_addrs, p->fn_count, pc)) >= 0) { relift_pc = 0; p->fn_ptrs[i](c); return; }
+      if ((q = other_of(p, pc, 0, &i))) { relift_pc = 0; q->fn_ptrs[i](c); return; }
+    }
     if (lift_pending && CLEAN(cur->kr) == 1) first_tier(c, pc);
     if (lift_pending) sleep_retry(c, pc);
   }
@@ -508,8 +534,9 @@ void rt_call(Cpu *c, u64 t) {
   void (*fn)(Cpu *) = 0;
   if (s->pc == t && s->gen == calls_gen && s->pgd == cur_pgd) fn = s->fn;
   else {
-    const ProgramDef *p = program_at(c, t); int i;
+    const ProgramDef *p = program_at(c, t), *q; int i;
     if (p && (i = find(p->fn_addrs, p->fn_count, t)) >= 0) { fn = p->fn_ptrs[i]; *s = (CallSlot){ t, calls_gen, cur_pgd, fn }; }
+    else if (p && (q = other_of(p, t, 0, &i))) { fn = q->fn_ptrs[i]; *s = (CallSlot){ t, calls_gen, cur_pgd, fn }; }
   }
   if (!fn) { x->root_pc = t; longjmp(x->root, 1); }   // (a return address: what runs is abandoned, the code entered there)
   x->depth++; fn(c); x->depth--;
@@ -522,8 +549,9 @@ static void abandon(Cpu *c) { (void)c; cur->root_pc = abandon_pc; longjmp(cur->r
 void (*rt_resolve(Cpu *c, u64 t))(Cpu *) {
   CallSlot *s = &calls[((t >> 4) ^ (t >> 16)) & 4095];
   if (s->pc == t && s->gen == calls_gen && s->pgd == cur_pgd) return s->fn;
-  const ProgramDef *p = program_at(c, t); int i;
+  const ProgramDef *p = program_at(c, t), *q; int i;
   if (p && (i = find(p->fn_addrs, p->fn_count, t)) >= 0) { *s = (CallSlot){ t, calls_gen, cur_pgd, p->fn_ptrs[i] }; return s->fn; }
+  if (p && (q = other_of(p, t, 0, &i))) { *s = (CallSlot){ t, calls_gen, cur_pgd, q->fn_ptrs[i] }; return s->fn; }
   abandon_pc = t; return abandon;
 }
 void rt_check_return(Cpu *c, u64 call, u64 next, u64 sp) { (void)call; (void)next; (void)sp; (void)c; }

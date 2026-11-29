@@ -80,10 +80,10 @@ index 40994df..2a32836 100644
  // under its root, a layer's file name, and the name a layer has while
 diff --git a/internal/supervisor/pisco.go b/internal/supervisor/pisco.go
 new file mode 100644
-index 0000000..7e05fb7
+index 0000000..6f9d084
 --- /dev/null
 +++ b/internal/supervisor/pisco.go
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,451 @@
 +package supervisor
 +
 +// PISCO: an amd64 image's programs run as lifted wasm, ahead-of-time
@@ -273,6 +273,23 @@ index 0000000..7e05fb7
 +		return
 +	}
 +	out := p.module(sha)
++	// a task that waits for code at an address (shallow=<hex>): the function there and what it calls, lifted at
++	// once (lift-side.sh's SHALLOW), apart from the lock of whole lifts; the whole program is lifted meanwhile
++	if pc := r.URL.Query().Get("shallow"); pc != "" {
++		if _, err := strconv.ParseUint(pc, 16, 64); err != nil {
++			http.Error(w, "bad request", http.StatusBadRequest)
++			return
++		}
++		sout, err := p.liftShallow(sha, image, pc, strings.TrimSuffix(out, ".wasm")+".s"+pc+".wasm")
++		if err != nil {
++			p.logf("pisco: %v", err)
++			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
++			return
++		}
++		w.Header().Set("Content-Type", "application/wasm")
++		http.ServeFile(w, r, sout)
++		return
++	}
 +	// a miss: code the lift has no function for (an address taken the lifter did not see), met by a task that
 +	// waits: kept beside the module (an entry of every lift of this image from now on) and lifted again
 +	if miss := r.URL.Query().Get("miss"); miss != "" {
@@ -424,6 +441,42 @@ index 0000000..7e05fb7
 +  fi
 +  rm -f "$q" "$base.qelf" "$base.qfns" "$base.qname"
 +done`
++
++var shallowMu sync.Mutex
++
++// liftShallow: the functions at pc lifted for a task that waits (kept beside the whole module, by the same key and
++// the address); a few at a time, never behind a whole lift
++func (p *piscoServer) liftShallow(sha string, image []byte, pc, out string) (string, error) {
++	if _, err := os.Stat(out); err == nil {
++		return out, nil
++	}
++	if p.lift == "" {
++		return "", fmt.Errorf("no TABC_PISCO_LIFT to lift %s", sha[:16])
++	}
++	shallowMu.Lock() // (one at a time: each is short, and they come in bursts)
++	defer shallowMu.Unlock()
++	if _, err := os.Stat(out); err == nil {
++		return out, nil
++	}
++	start := time.Now()
++	elf := out + ".elf"
++	if err := os.WriteFile(elf, image, 0o644); err != nil {
++		return "", err
++	}
++	defer os.Remove(elf)
++	name := "s_" + sha[:16] + "_" + pc
++	cmd := exec.Command(p.lift, elf, name, out+".tmp", pc)
++	cmd.Env = append(os.Environ(), "SHALLOW=4000")
++	if b, err := cmd.CombinedOutput(); err != nil {
++		os.Remove(out + ".tmp")
++		return "", fmt.Errorf("a shallow lift of %s at %s failed: %s", sha[:16], pc, lastLines(string(b), 5))
++	}
++	if err := os.Rename(out+".tmp", out); err != nil {
++		return "", err
++	}
++	p.logf("pisco: lifted %s at %s (shallow) in %.1f s", sha[:16], pc, time.Since(start).Seconds())
++	return out, nil
++}
 +
 +// extra: the entries met as misses (serveLift's miss), by the image's sha256, whatever the lift's tools
 +func (p *piscoServer) extra(sha string) string { return filepath.Join(p.dir, "lifted", sha+".extra") }
@@ -783,10 +836,10 @@ index 43e2039..1b94adc 100644
  // How a container is doing. The states are the status dot's colours
 diff --git a/page/pisco.js b/page/pisco.js
 new file mode 100644
-index 0000000..2f1521b
+index 0000000..7141dad
 --- /dev/null
 +++ b/page/pisco.js
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,246 @@
 +// PISCO in tabc's guest: an amd64 image's programs run as lifted wasm (PISCO's lifter: x86-64 to C to wasm, ahead
 +// of time), as ordinary tasks of the same unkernel kernel, instead of under an emulator.
 +//
@@ -945,10 +998,30 @@ index 0000000..2f1521b
 +    })().catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); job.state = 0; });
 +    return job;
 +  };
++  // the functions at one address, lifted in seconds for a task that waits, registered beside the others (a program
++  // can have several, and the whole one takes their place when it comes): state undefined while it is lifted
++  const shallows = new Map(), registered = new Set();
++  const shallow = (sha, image, pc) => {
++    const key = `${sha}@${pc}`;
++    if (shallows.has(key)) return shallows.get(key);
++    const job = { state: undefined };
++    shallows.set(key, job);
++    (async () => {
++      const t = performance.now();
++      const r = await fetch(new URL(`lift?sha=${sha}&len=${image.length}&shallow=${pc}`, BASE), { method: "POST", body: image });
++      if (!r.ok) { log(`no shallow lift at 0x${pc}: ${await r.text()}`); job.state = 0; return; }
++      loadSide(await WebAssembly.compile(await r.arrayBuffer()), `s_${sha.slice(0, 16)}_${pc}`);
++      log(`${sha.slice(0, 16)} at 0x${pc}: a shallow lift in ${((performance.now() - t) / 1000).toFixed(1)} s, registered`);
++      job.state = 1;
++    })().catch((e) => { log(`${sha.slice(0, 16)} at 0x${pc}: ${e}`); job.state = 0; });
++    return job;
++  };
++  const lastEntry = (entries) => new DataView(entries.buffer).getBigUint64(entries.length - 8, true).toString(16);
 +  const load = async (sha, image, entries) => {
 +    const m = await (modules.get(sha)?.() ?? lift(sha, image, entries, true));
 +    if (!m) return 0;
 +    loadSide(m, `p_${sha.slice(0, 16)}`);
++    registered.add(sha);
 +    log(`program ${sha.slice(0, 16)} registered (${ms()})`);
 +    return 1;
 +  };
@@ -962,14 +1035,26 @@ index 0000000..2f1521b
 +    // wait 2: what else the run has mapped, for the next run: lifted in the background, nothing registered now
 +    if (wait === 2) { if (!modules.has(sha) && !loading.has(sha) && qemu) lift(sha, image, entries); return -1; }
 +    // wait 3: a task that cannot go to qemu-user and sleeps in the kernel meanwhile: lifted first, answered at once
-+    if (wait === 3 && !loading.has(sha) && !modules.has(sha)) { if (failed.has(sha)) return 0; lift(sha, image, entries, true); return -1; }
++    // (the whole program lifted first and registered when it comes, as for a task that waits; meanwhile the
++    // functions at the address the task waits at, its entries' last, lifted shallow)
++    const loadAll = () => { if (!loading.has(sha)) loading.set(sha, load(sha, image, entries).catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); return 0; })); };
++    if (wait === 3 && !loading.has(sha) && !modules.has(sha)) {
++      if (failed.has(sha)) return 0;
++      loadAll();
++      const j = shallow(sha, image, lastEntry(entries));
++      return j.state === 1 ? 1 : -1;
++    }
 +    // wait 4: a miss, code a registered program has no function for (an address taken the lifter did not see,
 +    // the last entry): lifted again with it, the module registered again; asked again by the task until then (-1)
 +    if (wait === 4) {
-+      const miss = new DataView(entries.buffer).getBigUint64(entries.length - 8, true).toString(16), key = `${sha}@${miss}`;
-+      if (!relifts.has(key)) relifts.set(key, relift(sha, image, entries, miss));
-+      const r = relifts.get(key).state;
-+      return r === undefined ? -1 : r;
++      const miss = lastEntry(entries), key = `${sha}@${miss}`;
++      // the whole program there and no function at the address: the lifter missed it, so lifted again with it
++      // (kept for every later lift); in any case the functions there at once, shallow
++      if (registered.has(sha) && !relifts.has(key)) relifts.set(key, relift(sha, image, entries, miss));
++      if (!registered.has(sha) && !failed.has(sha)) loadAll();
++      const j = shallow(sha, image, miss), w = relifts.get(key);
++      if (j.state === 1 || w?.state === 1) return 1;
++      return j.state === 0 && (!w || w.state === 0) ? 0 : -1;
 +    }
 +    // (a second for the host to answer: one lifted already, for another container, comes back at once)
 +    if (!wait && !loading.has(sha) && !modules.has(sha) && qemu) {

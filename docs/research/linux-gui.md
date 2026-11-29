@@ -120,6 +120,21 @@ The x86-64 desktop of section 1, from an empty cache, shows the trade's other si
 start ran mostly on qemu-user (apk's triggers: `update-mime-database` 10 min, `fc-cache` 3 min), and the first
 desktop drew its background and little else for minutes; the run after it was lifted (section 4).
 
+**A task that cannot go to qemu-user: a shallow lift, in a second.** qemu-user takes a program only at its exec. A
+task already running (Xorg loading its driver with `dlopen`, JWM meeting harfbuzz) that meets code not lifted used
+to sleep through the whole lift: seconds for a small module, a quarter of an hour for harfbuzz. Now the page asks
+the host for the functions at that address only (`lift?shallow=<pc>`): the lifter's `--shallow N` lifts the
+function there and what it calls, breadth first, up to about N instructions (4000), and `lift-side.sh`'s `SHALLOW`
+compiles it for speed, not for run time: `-O1`, 4 parts, each memory access a call (`GUEST_SLOW_MEM` in `rt/cpu.h`,
+not the inlined TLB check: 12 s for harfbuzz's first 13,000 instructions on a busy machine, against 27 at `-O1`
+and 34 at `-O2`). The module is registered beside the program's others; a call into a function it does not have
+goes through `rt_call` to the others (`other_of`: every program with the same code at the same place), or is a miss
+that brings another shallow lift. The whole program is lifted meanwhile and, once registered, takes the place of
+all of them. With `fbdev_drv.so` and `libshadow.so` taken out of the cache, Xorg came up in 2 s on five shallow
+lifts of 0.6 to 1.4 s each, and the whole modules replaced them 6 and 9 s later. A miss in a whole program (a
+function the lifter did not find) takes the same path, and the whole program is lifted again with the address
+meanwhile.
+
 ## 3. One library, one lift
 
 A lifted module is keyed by the sha256 of the program's image, rebuilt from memory when its code is first met
