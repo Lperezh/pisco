@@ -80,10 +80,10 @@ index 40994df..2a32836 100644
  // under its root, a layer's file name, and the name a layer has while
 diff --git a/internal/supervisor/pisco.go b/internal/supervisor/pisco.go
 new file mode 100644
-index 0000000..bd80ec0
+index 0000000..2c2cb45
 --- /dev/null
 +++ b/internal/supervisor/pisco.go
-@@ -0,0 +1,457 @@
+@@ -0,0 +1,478 @@
 +package supervisor
 +
 +// PISCO: an amd64 image's programs run as lifted wasm, ahead-of-time
@@ -383,7 +383,7 @@ index 0000000..bd80ec0
 +	if again {
 +		// (a lift of it already going on, by the queue or another supervisor: this one after it)
 +		for {
-+			if _, err := os.Stat(lock); err != nil {
++			if _, err := os.Stat(lock); err != nil || lockStale(lock) {
 +				break
 +			}
 +			time.Sleep(500 * time.Millisecond)
@@ -411,6 +411,7 @@ index 0000000..bd80ec0
 +			os.Remove(lock)
 +			return err
 +		}
++		os.WriteFile(lock, []byte(strconv.Itoa(cmd.Process.Pid)), 0o644) // (who holds it: lockStale)
 +		go cmd.Wait()
 +	}
 +	start := time.Now()
@@ -425,12 +426,32 @@ index 0000000..bd80ec0
 +			p.logf("pisco: lifted %s in %.1f s", sha[:16], time.Since(start).Seconds())
 +			return nil
 +		}
-+		if _, err := os.Stat(lock); err != nil {
++		if _, err := os.Stat(lock); err != nil || lockStale(lock) {
 +			log, _ := os.ReadFile(filepath.Join(filepath.Dir(out), sha+".elf.log"))
 +			return fmt.Errorf("lifting %s failed: %s", sha[:16], lastLines(string(log), 5))
 +		}
 +		time.Sleep(200 * time.Millisecond)
 +	}
++}
++
++// lockStale: a lift's lock whose lifter is gone (killed, or its machine restarted): removed, and true. The lock
++// holds the pid of what lifts (the supervisor's lift, the queue runner); an empty one, from before, counts by age.
++// A lift a task waited for had waited on such a lock for ever, and every lift after it with it.
++func lockStale(lock string) bool {
++	b, err := os.ReadFile(lock)
++	if err != nil {
++		return false
++	}
++	stale := false
++	if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
++		stale = syscall.Kill(pid, 0) == syscall.ESRCH
++	} else if st, err := os.Stat(lock); err == nil {
++		stale = len(b) == 0 && time.Since(st.ModTime()) > 3*time.Hour
++	}
++	if stale {
++		os.Remove(lock)
++	}
++	return stale
 +}
 +
 +// liftQueueRunner lifts what is queued in a module directory ($1), oldest first, with the lift command ($2), one
@@ -441,7 +462,7 @@ index 0000000..bd80ec0
 +while :; do
 +  q=$(ls -tr "$D"/*.queued 2>/dev/null | head -n1); [ -n "$q" ] || exit 0
 +  out=$(cat "$q"); base=${q%.queued}
-+  if [ ! -e "$out" ] && (set -C; : > "$out.lifting") 2>/dev/null; then
++  if [ ! -e "$out" ] && (set -C; echo $$ > "$out.lifting") 2>/dev/null; then
 +    "$L" "$base.qelf" "$(cat "$base.qname")" "$out.tmp" $(cat "$base.qfns") > "$base.qelf.log" 2>&1 && mv "$out.tmp" "$out" && rm -f "${out%.wasm}".s*.wasm
 +    rm -f "$out.lifting" "$out.tmp"
 +  fi

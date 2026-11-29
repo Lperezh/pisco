@@ -74,6 +74,8 @@ for i in $(seq 120); do [ -e /tmp/.X11-unix/X0 ] && break; sleep 0.5; done
 echo "Xorg up in $(( $(date +%s) - t0 )) s"; tail -5 /tmp/xorg.out
 export DISPLAY=:0
 xsetroot -solid '#2e5a6b'
+# (twm places a new window where the pointer clicks: RandomPlacement puts it somewhere at once)
+[ "$WM" = twm ] && [ ! -e /root/.twmrc ] && { cat /usr/share/X11/twm/system.twmrc; echo RandomPlacement; } > /root/.twmrc
 sleep 1; ${WM:-jwm} &   # (WM=twm: a window manager that needs only the X libraries)
 xterm ${XTERM_FONT:+-fn $XTERM_FONT} ${XTERM_FA:+-fa $XTERM_FA} ${XTERM_FW:+-fw $XTERM_FW} -geometry 80x24+40+40 &
 xeyes -geometry 200x150+700+60 &

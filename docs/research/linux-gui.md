@@ -144,6 +144,33 @@ one. Two bugs found on the way: the page awaited a whole lift when a task asked 
 suspends every task: the guest froze for four minutes), and a module lifted again kept its name, so Chrome's cache
 gave the old one (now fetched with `cache: "no-cache"`).
 
+**A bigger program: GTK 3's `gtk3-demo`.** Installing `gtk+3.0-demo` on the x86-64 desktop brings about 60
+libraries (GTK, GDK, GIO, cairo, pango, harfbuzz, glycin and its loaders, Mesa through libepoxy). Each problem it
+met is a gap the smaller programs had not reached:
+
+- **Six held requests.** A whole lift a task waits for keeps its request open until it is done, and the supervisor
+  does them one at a time. `gtk-query-immodules-3.0` (an apk trigger) loaded libgtk and four input-method modules:
+  five held requests and a sixth for the next module took the browser's six connections to the supervisor, and the
+  shallow lift the task then asked for never went out (it slept for 30 minutes with every other shallow lift done).
+  The page now sends two whole lifts at most and keeps the others waiting; apk's GTK install takes 13 s again.
+- **The same library, another sha256.** The image is read from the task's memory with its data as the program
+  left it: libgtk met again after its code ran (a miss) had another sha256 and was lifted a second time. The page
+  keys images by their executable segments too: the same code is the program first met with it, with its sha256
+  and image.
+- **35,696 exports.** libLLVM (pulled in by Mesa's libgallium, through libepoxy's libGL) has more exported functions
+  than the runtime sent (16,384): the address the task waited at was dropped, the page lifted the last export
+  instead, and the task met no function at libLLVM's `_init`. The list holds 131,072, and its last slot is always
+  that address. `GDK_GL=disable` keeps GTK from probing GL at all (Xorg runs with no GLX here anyway).
+- **Rust's jump tables.** libglycin (GTK's image loading, in Rust) met 35 misses, each a whole lift again: its
+  matches on an enum's tag either have no compare at all (`sub rcx,2; cmovb rcx,16; movsxd rcx,[r15+rcx*4]`) or
+  compare a value the index is computed from (`lea eax,[rsi-8]; cmp eax,-8; jbe default; dec esi`). The lifter now
+  carries a compared range back through the register it was computed from, and reads a table with no bound while
+  its entries land in the function and are instruction starts there, up to where the next object the code names
+  starts (Rust's tables follow one another, and the next one's entries, taken against this base, land in the same
+  function: one such entry, a byte into a `movss`, split real code and trapped). 26 of the 35 are found ahead.
+- **A screen saver.** X blanks the screen after ten idle minutes, which looked like a hang: Xorg runs with
+  `-s 0 -dpms`.
+
 ## 3. One library, one lift
 
 A lifted module is keyed by the sha256 of the program's image, rebuilt from memory when its code is first met
