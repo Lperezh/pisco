@@ -183,17 +183,19 @@ How long it takes, from the command to the window drawn (screenshots every 2 s; 
 | | arm64, kwemu | x86-64, lifted |
 | --- | --- | --- |
 | first start in a new page | about 1 s after `GTK-START` (guest clock) | 27 s (about 30 misses, shallow lifts cached) |
-| started again in the same page | 4 to 5 s | 9 to 15 s |
+| started again in the same page | 4 to 5 s | 9 to 15 s; 5 to 7 s with the fixes below |
 
-Unlike the X programs (section 4), GTK's start is slower lifted than on kwemu, and not for lack of speed in the
-lifted code: a V8 profile of the guest's worker over the restart is 78 % idle, lifted code 9 %, the runtime 4 %, and
-no miss on the way. The guest waits for something: not the runtime's 0.2 s naps for an answer from the page (3
-in a restart, logged with `diag_naps`), so timers, or glycin's loader process and its D-Bus; finding which is the
-next step. A trace of every system call over another restart (`pisco_trace(2)` in the guest's worker, through
-DevTools) found one wait that is ours: a task of libglycin napping on a miss for 42 s, about 120 naps, because
-the shallow lift's compiles queued for memory (`memslot.sh`) behind a whole lift of libglycin running on the same
-machine. A shallow lift's compiles now skip the book (a few MB each); they still share the CPU with a whole lift,
-and took 20 s instead of 1 or 2 while one ran.
+The first restarts were slower lifted than on kwemu (unlike the X programs, section 4), and not for lack of speed
+in the lifted code: a V8 profile of the guest's worker over one was 78 % idle, lifted code 9 %, the runtime 4 %.
+The runtime's 0.2 s naps for an answer from the page were 3 in that restart (`diag_naps` logs them). A trace of
+every system call over another (`pisco_trace(2)` in the guest's worker, through DevTools) found where it waited: a
+task of libglycin napping on a miss for 42 s, about 120 naps, while the shallow lift it waited for queued its
+compiles for memory (`memslot.sh`) behind a whole lift of libglycin on the same machine, and then shared the CPU
+with it (28 s instead of 1 or 2). Every miss starts such a whole lift again (15 minutes of clang on every core for
+libglycin). A shallow lift's compiles now skip the book, and the supervisor's whole lifts run under `nice -n 19`:
+the restart then draws in 5 to 7 s, two new misses on the way. The rest of the gap to kwemu, and the first start
+(131 s on a fresh page whose shallow modules the whole lifts had replaced, 20 misses), come from the same source:
+misses that each lift a library again, on the machine that runs the browser.
 
 `gtk3-widget-factory` (from the same package) shows the two ends of the first tier. Met for the first time, it ran
 on qemu-user: 3 min 46 s of CPU and no window yet, all of GTK emulated twice (qemu-user under kwemu). Started again
