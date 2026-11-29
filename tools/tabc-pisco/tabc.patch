@@ -80,10 +80,10 @@ index 40994df..2a32836 100644
  // under its root, a layer's file name, and the name a layer has while
 diff --git a/internal/supervisor/pisco.go b/internal/supervisor/pisco.go
 new file mode 100644
-index 0000000..2c2cb45
+index 0000000..dada87a
 --- /dev/null
 +++ b/internal/supervisor/pisco.go
-@@ -0,0 +1,478 @@
+@@ -0,0 +1,480 @@
 +package supervisor
 +
 +// PISCO: an amd64 image's programs run as lifted wasm, ahead-of-time
@@ -405,7 +405,9 @@ index 0000000..2c2cb45
 +		} else {
 +			p.logf("pisco: lifting a program met for the first time (%d bytes, sha256 %s)", len(image), sha[:16])
 +		}
-+		cmd := exec.Command("/bin/sh", args...)
++		// (at the lowest priority: a task that waits runs on shallow lifts meanwhile, and theirs come first; a
++		// whole lift again, 15 minutes of clang on every core, made one take 28 s instead of 1)
++		cmd := exec.Command("nice", append([]string{"-n", "19", "/bin/sh"}, args...)...)
 +		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 +		if err := cmd.Start(); err != nil {
 +			os.Remove(lock)
@@ -545,7 +547,7 @@ index 0000000..2c2cb45
 +		}
 +		p.logf("pisco: queued %s (%d bytes) to be lifted in the background", sha[:16], len(image))
 +	}
-+	cmd := exec.Command("/bin/sh", "-c", liftQueueRunner, "lift-queue", dir, p.lift)
++	cmd := exec.Command("nice", "-n", "19", "/bin/sh", "-c", liftQueueRunner, "lift-queue", dir, p.lift)
 +	cmd.Dir = dir
 +	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 +	if err := cmd.Start(); err != nil {
