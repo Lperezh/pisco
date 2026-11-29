@@ -171,6 +171,13 @@ met is a gap the smaller programs had not reached:
 - **A screen saver.** X blanks the screen after ten idle minutes, which looked like a hang: Xorg runs with
   `-s 0 -dpms`.
 
+With those, `gtk3-demo` draws its window within four minutes of its start, on a run whose libraries were lifted
+before (35 misses on the way, each a shallow lift while the library is lifted again), and runs its demos:
+
+![gtk3-demo, x86-64 lifted, on Xorg in the tab](../img/linux-gui-x86-64-gtk3.png)
+
+![gtk3-demo's Button Boxes, opened from its list](../img/linux-gui-x86-64-gtk3-buttons.png)
+
 ## 3. One library, one lift
 
 A lifted module is keyed by the sha256 of the program's image, rebuilt from memory when its code is first met
