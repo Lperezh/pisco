@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// run.mjs <sdk dir> <kernel.wasm> [--distro <image.erofs>] [--net] [--mount <host dir>:<guest path>] -- <sh command>
+// run.mjs <sdk dir> <kernel.wasm> [--distro <image.erofs>] [--net] [--nojit] [--mem MiB] [--mount <host dir>:<guest path>]
+//   -- <sh command>
 // One shell command in a guest of unkernel's Node SDK, on a kernel given by its file (docs/research/x86-paths.md:
 // the x86-64 kernel of the fork, or upstream's aarch64 one): prints its stdout, then "exit N, T ms" on stderr.
 import { pathToFileURL } from "node:url";
@@ -10,6 +11,7 @@ const sdk = await import(pathToFileURL(resolve(a[0], "dist/node.mjs")).href);
 const options = { kernel: resolve(a[1]), memoryMiB: Number(opt("--mem") ?? 2048) };
 if (opt("--distro")) options.distro = resolve(opt("--distro"));
 if (a.slice(0, at).includes("--net")) options.net = sdk.directBackend();
+if (a.slice(0, at).includes("--nojit")) options.jit = false;   // (kwemu interprets everything)
 if (opt("--mount")) { const [host, guest] = opt("--mount").split(":"); options.mounts = { [guest]: sdk.nodeFs(resolve(host)) }; }
 const t0 = performance.now();
 const vm = await sdk.createKernel(options);

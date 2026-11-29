@@ -344,7 +344,10 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   not a CPU, and the direction: an x86-64 front end in kwemu with the x86-64 ABI in the kernel (a fork of unkernel,
   pinned), unkernel's own SDK and page in tabc's place, the lifter as an optional accelerator for hot functions, a
   hosted cache for free packages; how a random AppImage runs.
-- **Next**: the fork measured against our fixtures, the desktop and the benchmarks (x86-paths.md, Phase 0).
+- **Research, the fork measured** (x86-paths.md, section 8; `tests/run.sh x64`): it boots on unkernel's SDK and runs
+  our process and libc tests as natively; two bugs reduced to small programs (scalar SSE arithmetic reads 16 bytes;
+  `vdpps` and `vtestps` missing), integer code at 1.4 to 2.8 times aarch64's time, SHA-NI at about 1 MB/s.
+- **Next**: the two bugs fixed (reported upstream, or in a fork of ours); a Debian amd64 image and the desktop on it.
 
 ## Known limits
 
