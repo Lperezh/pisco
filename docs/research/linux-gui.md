@@ -178,6 +178,18 @@ before (35 misses on the way, each a shallow lift while the library is lifted ag
 
 ![gtk3-demo's Button Boxes, opened from its list](../img/linux-gui-x86-64-gtk3-buttons.png)
 
+How long it takes, from the command to the window drawn (screenshots every 2 s; the same `start.sh` with `GTK=1`):
+
+| | arm64, kwemu | x86-64, lifted |
+| --- | --- | --- |
+| first start in a new page, packages installed | about 1 s after `GTK-START` (guest clock) | 27 s (the misses of earlier runs: shallow lifts from the cache, about 30) |
+| started again in the same page | 4 to 5 s | 9 to 15 s |
+
+Unlike the X programs (section 4), GTK's start is slower lifted than on kwemu, and not for lack of speed in the
+lifted code: a V8 profile of the guest's worker over the restart is 78 % idle, lifted code 9 %, the runtime 4 %, and
+no miss on the way. The guest waits for something (timers, glycin's loader process and its D-Bus, the runtime's
+0.2 s naps for a prefetch's answer); finding which is the next step.
+
 ## 3. One library, one lift
 
 A lifted module is keyed by the sha256 of the program's image, rebuilt from memory when its code is first met

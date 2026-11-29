@@ -83,4 +83,10 @@ xclock -geometry 200x200+700+260 &
 sleep 2; echo GUI-UP
 [ -n "$GUI_BENCH" ] && /opt/gui/bench.sh
 [ -n "$GUI_APPS" ] && /opt/gui/apps.sh   # (more X programs: xcalc, xmessage, xfontsel, xboard)
+# GTK=1: GTK 3's demo (about 60 libraries; GDK_GL=disable: no GL probe, which would load Mesa and libLLVM, and Xorg
+# has no GLX here)
+if [ -n "$GTK" ]; then
+  apk add -q gtk+3.0-demo adwaita-icon-theme 2>&1 | tail -2
+  echo "GTK-START $(date +%s)"; GDK_GL=disable gtk3-demo > /tmp/gtk.out 2>&1 &
+fi
 sleep 100000
