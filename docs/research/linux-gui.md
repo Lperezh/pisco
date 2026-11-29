@@ -49,6 +49,9 @@ until a signal's frame was moved below x86-64's red zone ([Fast](#4-fast)).
   (an address taken in code), and a miss of another kind is lifted again with the address as one more entry,
   the task asleep meanwhile ([Limits](#limits)). The same desktop as on arm64, all x86-64:
   ![JWM, xterm, xeyes and xclock, x86-64, lifted](../img/linux-gui-x86-64-jwm.png)
+- **More X programs, each lifted the first time it runs** (`GUI_APPS=1`, `apps.sh`): xcalc, xmessage and xfontsel
+  (Xaw, Xmu, Xt), on qemu-user the first time and lifted the next:
+  ![xcalc, xmessage and xfontsel beside xterm, x86-64, lifted](../img/linux-gui-x86-64-apps.png)
 
 ## 1. A desktop in a tab
 
