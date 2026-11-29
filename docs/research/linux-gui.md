@@ -190,6 +190,12 @@ lifted code: a V8 profile of the guest's worker over the restart is 78 % idle, l
 no miss on the way. The guest waits for something (timers, glycin's loader process and its D-Bus, the runtime's
 0.2 s naps for a prefetch's answer); finding which is the next step.
 
+`gtk3-widget-factory` (from the same package) shows the two ends of the first tier. Met for the first time, it ran
+on qemu-user: 3 min 46 s of CPU and no window yet, all of GTK emulated twice (qemu-user under kwemu). Started again
+lifted (its 170 KB lifted in the background meanwhile), it stopped at once in musl's `__stack_chk_fail`: a stack
+canary that does not match, in code no other program had run (its own, or a path of libgtk gtk3-demo does not
+take). Not found yet.
+
 ## 3. One library, one lift
 
 A lifted module is keyed by the sha256 of the program's image, rebuilt from memory when its code is first met
