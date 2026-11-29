@@ -592,11 +592,17 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             let width = |r: Register| -> u64 { if r.size() >= 8 { u64::MAX } else { (1u64 << (8 * r.size() as u64)) - 1 } };
             let cw = width(i.op0_register());
             let imm = i.immediate(1) & cw;
-            let range = match fwd[c + 1].mnemonic() {
-                Mnemonic::Jae => if imm == 0 { continue } else { (0, imm - 1) },
-                Mnemonic::Ja => (0, imm),
-                Mnemonic::Jbe => if imm == cw { continue } else { (imm + 1, cw) },
-                Mnemonic::Jb => (imm, cw),
+            // (the instructions here are in address order, not a path: the branch is taken on the way to the load
+            // when its target lies between it and the load; then `ja` / `jae` would leave the high values, which no
+            // table needs, so only the fall-through after `jbe` / `jb` gives the high ones)
+            let br = fwd[c + 1];
+            let taken = is_near(br) && br.near_branch_target() > br.ip() && br.near_branch_target() <= at;
+            let range = match (br.mnemonic(), taken) {
+                (Mnemonic::Jae | Mnemonic::Jb, _) if imm == 0 => continue,
+                (Mnemonic::Jae, _) | (Mnemonic::Jb, true) => (0, imm - 1),
+                (Mnemonic::Ja, _) | (Mnemonic::Jbe, true) => (0, imm),
+                (Mnemonic::Jbe, false) => if imm == cw { continue } else { (imm + 1, cw) },
+                (Mnemonic::Jb, false) => (imm, cw),
                 _ => continue,
             };
             let mut vals: std::collections::HashMap<Register, (u64, u64)> = std::collections::HashMap::new();
@@ -682,14 +688,27 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     // taken against this base, would land inside the function too). Without the function's end, not trusted.
     let unbounded = bound.is_none();
     let (lo, hi) = match (unbounded, range) { (false, _) => (0, u64::MAX), (true, Some(r)) => r, (true, None) => return None };
-    let refs = if unbounded { Some(data_refs(img)) } else { None };
-    let next_obj = refs.as_ref().and_then(|r| r.range(table + 1..).next().copied()).unwrap_or(u64::MAX);
+    // (a bound found among the instructions before the load may be another compare's: no table reads past the next
+    // object either, where Rust's next table starts with entries that land in code too)
+    let next_obj = data_refs(img).range(table + 1..).next().copied().unwrap_or(u64::MAX);
+    // (and, read with no bound, only where an instruction starts in a sweep of the function: an entry of the next
+    // table taken against this base lands mid-instruction, and decoding there split libglycin's real code)
+    let starts: Option<BTreeSet<u64>> = unbounded.then(|| {
+        let mut set = BTreeSet::new();
+        if let Some(b) = img.bytes(lo) {
+            let b = &b[..b.len().min(hi.saturating_sub(lo).min(1 << 20) as usize)];
+            let mut d = Decoder::with_ip(img.bits, b, lo, DecoderOptions::NONE);
+            let mut i = Instruction::default();
+            while d.can_decode() { d.decode_out(&mut i); if i.is_invalid() { break; } set.insert(i.ip()); }
+        }
+        set
+    });
     // a target may be in another part of the function (GCC's .cold): any code will do
-    let inside = |t: u64| img.is_code(t) && t >= lo && t < hi;
+    let inside = |t: u64| img.is_code(t) && t >= lo && t < hi && starts.as_ref().map_or(true, |s| s.contains(&t));
     let mut out = Vec::new();
     for k in 0..bound.unwrap_or(1024).min(4096) {
         let width = if load.memory_index_scale() == 8 { 8 } else { 4 };
-        if unbounded && table + k * width >= next_obj { break; }
+        if table + k * width >= next_obj { break; }
         let t = if load.memory_index_scale() == 8 {
             let Some(b) = img.bytes(table + k * 8) else { break };
             if b.len() < 8 { break; }
@@ -708,6 +727,7 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
         out.push(t);
     }
     if unbounded && out.len() < 2 { return None; }
+    if unbounded && std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table read without bound: jmp at 0x{:x}, table 0x{table:x}, function 0x{lo:x}..0x{hi:x}: {:x?}", jmp.ip(), out); }
     (!out.is_empty()).then_some(out)
 }
 
