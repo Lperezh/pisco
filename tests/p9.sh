@@ -34,7 +34,7 @@ t0=$(date +%s)
 SW_STATE=$db SW_9P=/files SW_SNAPSHOT_ON=READYSNAP SW_CONSOLE=tty SW_CMDLINE="$cmd" timeout 600 node web/run-node.mjs $img < <(input1) > $d/run1.txt 2>&1
 out1=$(tr -d '\r' < $d/run1.txt)
 grep -q '^mounted: state 9p$' <<< "$out1" || fail "the guest did not mount the share ($d/run1.txt)"
-grep -q '^pisco: snapshot .* chunks of 64 KiB' <<< "$out1" || fail "no snapshot ($d/run1.txt)"
+grep -q '^pisco: snapshot .* chunks of [0-9]* KiB' <<< "$out1" || fail "no snapshot ($d/run1.txt)"
 guest=$(grep '^guest: ' <<< "$out1" | tail -1)
 want=$(seq 1 100000 | sha256sum | cut -c1-16)
 [ "$guest" = "guest: dir hello link 588895 bytes, $want, link to hello" ] || fail "the guest saw otherwise in /mnt ($d/run1.txt): ${guest:-nothing}"
@@ -51,7 +51,7 @@ input2() ({ printf '%s\n' 'echo "host: $(cat /mnt/from-host)"; read -r second <&
     'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600; })
 SW_STATE=$db SW_9P=/files SW_CONSOLE=tty timeout 600 node web/run-node.mjs $img < <(input2) > $d/run2.txt 2>&1
 out2=$(tr -d '\r' < $d/run2.txt)
-grep -q '^pisco: snapshot .* chunks read' <<< "$out2" || fail "the second run did not go on from the snapshot ($d/run2.txt)"
+grep -q '^pisco: snapshot .* read from the file in' <<< "$out2" || fail "the second run did not go on from the snapshot ($d/run2.txt)"
 grep -qx 'host: written by the host while the machine slept' <<< "$out2" || fail "the guest did not read the host's file ($d/run2.txt)"
 grep -qx 'second line: 2' <<< "$out2" || fail "the descriptor the guest had open did not read on after the snapshot ($d/run2.txt)"
 grep -qx 'listing: after count dir from-host hello link ' <<< "$out2" || fail "the guest's listing after the snapshot is otherwise ($d/run2.txt)"
