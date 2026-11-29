@@ -360,6 +360,11 @@ on it:
   sleep, and a sleeping X client can stall the display (a server grab). An x86-64 interpreter in the runtime, on
   the same `Cpu`, memory and helpers the lifted code uses (`rt/cpu.h`), would run that code at once, slowly, in the
   task itself, while the lift goes on; the lifter's instruction semantics are the interpreter's, one `case` each.
+- **A miss must not cost a whole lift.** GTK 3 showed the price of the recovery above: each miss lifts the library
+  again (libglycin: 15 minutes of clang), on the machine that also runs the browser, and Rust's code has many (its
+  matches on enum tags are tables with no bound in the code). Lifting the functions a miss reveals into a small
+  module of their own, kept beside the whole one in the cache (as the shallow lifts are for a run), and folding
+  them into the whole lift only now and then, would make a miss cost seconds for everyone.
 - **Defer KVM, FEX and Box64, libkrun, native relinking** for the browser: none runs there. They belong to a native
   host, which [hosts.md](../hosts.md) already weighs.
 
