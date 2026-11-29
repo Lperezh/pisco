@@ -250,7 +250,7 @@ and it runs at about 1 MB/s; `head`'s copy loop is about 20 times slower. The is
 not what this run saw.
 
 For the conditions of Phase 0: it does not pass the fixtures, and it is not within 2 times of aarch64 everywhere.
-A draft report of both bugs and the slow paths, not posted, is [x86-paths/fork-report.md](x86-paths/fork-report.md).
+A report of both bugs and the slow paths for the fork, to be posted on unkernel's issue 92, is [x86-paths/fork-report.md](x86-paths/fork-report.md).
 
 ## Limits of this page
 
