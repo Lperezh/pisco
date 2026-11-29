@@ -842,10 +842,10 @@ index 43e2039..1b94adc 100644
  // How a container is doing. The states are the status dot's colours
 diff --git a/page/pisco.js b/page/pisco.js
 new file mode 100644
-index 0000000..aadbbd9
+index 0000000..0dfdab4
 --- /dev/null
 +++ b/page/pisco.js
-@@ -0,0 +1,255 @@
+@@ -0,0 +1,276 @@
 +// PISCO in tabc's guest: an amd64 image's programs run as lifted wasm (PISCO's lifter: x86-64 to C to wasm, ahead
 +// of time), as ordinary tasks of the same unkernel kernel, instead of under an emulator.
 +//
@@ -1032,6 +1032,19 @@ index 0000000..aadbbd9
 +    })().catch((e) => { log(`${sha.slice(0, 16)} at 0x${pc}: ${e}`); job.state = 0; });
 +    return job;
 +  };
++  // the code of an image: its executable segments (PT_LOAD with PF_X), hashed
++  const byCode = new Map(), images = new Map();
++  const codeKey = async (image) => {
++    const dv = new DataView(image.buffer, image.byteOffset, image.byteLength), parts = [];
++    const po = Number(dv.getBigUint64(32, true)), pn = dv.getUint16(56, true);
++    for (let i = 0; i < pn && po + 56 * (i + 1) <= image.length; i++) {
++      const at = po + 56 * i, off = Number(dv.getBigUint64(at + 8, true)), fs = Number(dv.getBigUint64(at + 32, true));
++      if (dv.getUint32(at, true) === 1 && (dv.getUint32(at + 4, true) & 1) && off + fs <= image.length) parts.push(image.subarray(off, off + fs));
++    }
++    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let k = 0;
++    for (const p of parts) { all.set(p, k); k += p.length; }
++    return hex(await crypto.subtle.digest("SHA-256", all));
++  };
 +  const lastEntry = (entries) => new DataView(entries.buffer).getBigUint64(entries.length - 8, true).toString(16);
 +  const load = async (sha, image, entries) => {
 +    const m = await (modules.get(sha)?.() ?? lift(sha, image, entries, true));
@@ -1044,9 +1057,17 @@ index 0000000..aadbbd9
 +  const programImage = new WebAssembly.Suspending(async (addr, len, fns, nfns, wait) => {
 +    addr >>>= 0; len >>>= 0; fns >>>= 0; nfns >>>= 0;
 +    // (what the runtime hands over is read before the first await: another task may run while this one waits)
-+    const image = new Uint8Array(kmem.buffer, addr, len).slice();
++    let image = new Uint8Array(kmem.buffer, addr, len).slice();
 +    const entries = new Uint8Array(kmem.buffer.slice(fns, fns + 8 * nfns));   // (the functions its dynamic symbols name: u64s)
-+    const sha = hex(await crypto.subtle.digest("SHA-256", image));
++    let sha = hex(await crypto.subtle.digest("SHA-256", image));
++    // The image is read from the task's memory, its data as the program left it: a library met again after its
++    // code ran (a miss, wait 4) is the same code with other data, and its sha another (libgtk lifted twice, half an
++    // hour each). The same code is the program first met with it: its sha, and its image (the supervisor checks it).
++    {
++      const code = await codeKey(image), first = byCode.get(code);
++      if (!first) { byCode.set(code, sha); images.set(sha, image); }
++      else if (first !== sha && !modules.has(sha) && !registered.has(sha) && !loading.has(sha)) { sha = first; image = images.get(first); }
++    }
 +    // a task the runtime can start again on qemu-user does not wait for a lift: it is lifted for the next run (-1)
 +    // wait 2: what else the run has mapped, for the next run: lifted in the background, nothing registered now
 +    if (wait === 2) { if (!modules.has(sha) && !loading.has(sha) && qemu) lift(sha, image, entries); return -1; }

@@ -221,7 +221,9 @@ static u64 off_of(const u8 *ph, unsigned phnum, u64 va) {
     if (t == 1 && va >= v && va < v + fs) return off + (va - v); }
   return ~0ull;
 }
-enum { MAX_FNS = 16384 };
+// (libLLVM exports 35696 functions; the last slot is always the address a task waits at, which the page lifts
+// shallow: with the list full and that address dropped, it lifted an export instead, and the task met no function)
+enum { MAX_FNS = 1 << 17 };
 static u64 fns[MAX_FNS]; static unsigned n_fns;
 static void dynamic_functions(const u8 *img, u64 size, const u8 *ph, unsigned phnum, u64 bias, u64 symtab, u64 strtab) {
   u64 so = symtab ? off_of(ph, phnum, symtab) : ~0ull; if (so == ~0ull || strtab <= symtab) return;
@@ -441,7 +443,8 @@ static int ask_host(Cpu *c, u64 pc) {
   for (unsigned i = 0; i < phnum; i++) { u32 t; u64 off, va, fs; memcpy(&t, ph + 56 * i, 4); memcpy(&off, ph + 56 * i + 8, 8); memcpy(&va, ph + 56 * i + 16, 8); memcpy(&fs, ph + 56 * i + 32, 8);
     if (t == 1 && fs && !user_read(c, va + bias, img + off, (unsigned)fs, 1)) { free(img); return 0; } }
   n_fns = 0; relocate(img, size, ph, (unsigned)phnum, bias, apply ? 1 : 2);
-  if (n_fns < MAX_FNS) fns[n_fns++] = pc;
+  if (n_fns == MAX_FNS) n_fns--;
+  fns[n_fns++] = pc;
   u64 po; memcpy(&po, h + 32, 8); u8 *p = img + po; u16 pn; memcpy(&pn, h + 56, 2);
   if (po + 56u * pn <= size) for (unsigned i = 0; i < pn; i++) {
     u32 t; memcpy(&t, p + 56 * i, 4);
