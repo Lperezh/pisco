@@ -192,9 +192,13 @@ no miss on the way. The guest waits for something (timers, glycin's loader proce
 
 `gtk3-widget-factory` (from the same package) shows the two ends of the first tier. Met for the first time, it ran
 on qemu-user: 3 min 46 s of CPU and no window yet, all of GTK emulated twice (qemu-user under kwemu). Started again
-lifted (its 170 KB lifted in the background meanwhile), it stopped at once in musl's `__stack_chk_fail`: a stack
-canary that does not match, in code no other program had run (its own, or a path of libgtk gtk3-demo does not
-take). Not found yet.
+lifted (its 170 KB lifted in the background meanwhile), it stopped at once in musl's `__stack_chk_fail`, called
+(the runtime now prints a `hlt`'s caller) from libmount's `mnt_new_monitor`, which GIO calls to watch mounts. It
+waits for one epoll event in a 12-byte struct on its stack, and the runtime converted epoll events in place, asking
+the kernel for fewer so that its 16-byte ones fit: for one event, one, 16 bytes over 12, over the canary. A few
+events now land below the stack and are copied (and `epoll_pwait2` gets the same); the widget factory runs:
+
+![gtk3-widget-factory, x86-64 lifted](../img/linux-gui-x86-64-gtk3-widgets.png)
 
 ## 3. One library, one lift
 
