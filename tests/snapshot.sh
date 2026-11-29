@@ -4,8 +4,9 @@
 # is snapshotted in ring 3 and goes on from the file in another process, to its end, as an unbroken run prints it. Then
 # Linux: a shell writes a file in its tmpfs, sets a variable and starts a counter in the background; a snapshot ends
 # the run; a second process goes on from the AgentFS file, where the file, the variable and the counter (still
-# counting) are all there, and the file appended to there reads back with both of its lines. Skipped without the
-# AgentFS SDK (tools/setup-agentfs.sh) or the Linux image.
+# counting) are all there, and the file appended to there reads back with both of its lines. Then autosaves, the
+# clock after a snapshot, and a disk read after going on, in the next snapshot. Skipped without the AgentFS SDK
+# (tools/setup-agentfs.sh) or the Linux image.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 d=out/snapshot; mkdir -p $d
@@ -115,3 +116,21 @@ rate=$(grep -a '^[0-9.]* U[12] ' $d/clock2.txt | awk '{ t[NR] = $1; u[NR] = $3 }
 [ -n "$rate" ] || fail "the guest's uptime was not read twice ($d/clock2.txt)"
 awk -v r="$rate" 'BEGIN { exit !(r > 0.95 && r < 1.05) }' || fail "gone on from a snapshot at 0x$pc ($fn), the guest's clock ran $rate times as fast as the host's ($d/clock2.txt)"
 echo "Linux: a machine on its virtual clock, snapshotted at 0x$pc ($fn), went on where someone types: its clock ran $rate times as fast as the host's"
+
+# ---- Linux: what a device writes into RAM after going on is in the next snapshot. The guest writes 4 MiB of lines to
+# its disk and drops its caches; a snapshot. A second process goes on and reads the disk (virtio-blk writes it into the
+# page cache, rt/microvm-x64/mmu.c phys_write: marked written); a snapshot. A third goes on from that one and reads the
+# disk again from its page cache: every line must be there ----
+rm -f $d/disk.db*
+input6() ({ printf '%s\n' 'mount -t devtmpfs dev /dev; mount -t proc proc /proc; cd /tmp; printf "p%062d\n" 0 > f' \
+    'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do cat f f > g; mv g f; done; dd if=f of=/dev/vda bs=1M 2>/dev/null; rm f' \
+    'echo 3 > /proc/sys/vm/drop_caches; echo READY""ONE'; sleep 600 > /dev/null 2>&1; })
+SW_STATE=$d/disk.db SW_DISK=8M SW_SNAPSHOT_ON=READYONE SW_CONSOLE=tty SW_CMDLINE="$cmd" timeout 300 node web/run-node.mjs $img < <(input6) > $d/disk1.txt 2>&1
+grep -q '^pisco: snapshot .* chunks of [0-9]* KiB' $d/disk1.txt || fail "Linux with a disk took no snapshot ($d/disk1.txt)"
+input7() ({ printf '%s\n' 'echo "read: $(cat /dev/vda | grep -c "^p")"; echo READY""TWO'; sleep 600 > /dev/null 2>&1; })
+SW_STATE=$d/disk.db SW_DISK=8M SW_SNAPSHOT_ON=READYTWO SW_CONSOLE=tty timeout 300 node web/run-node.mjs $img < <(input7) > $d/disk2.txt 2>&1
+input8() ({ printf '%s\n' 'echo "cached: $(cat /dev/vda | grep -c "^p")"; printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600 > /dev/null 2>&1; })
+SW_STATE=$d/disk.db SW_DISK=8M SW_CONSOLE=tty timeout 300 node web/run-node.mjs $img < <(input8) > $d/disk3.txt 2>&1
+read1=$(tr -d '\r' < $d/disk2.txt | sed -n 's/^read: \([0-9]*\)$/\1/p' | tail -1); read2=$(tr -d '\r' < $d/disk3.txt | sed -n 's/^cached: \([0-9]*\)$/\1/p' | tail -1)
+[ "$read1" = 65536 ] && [ "$read2" = 65536 ] || fail "the disk's 65536 lines read ${read1:-?} after going on, ${read2:-?} from the next snapshot ($d/disk2.txt, $d/disk3.txt)"
+echo "Linux: a disk read after going on was in the next snapshot: 65536 lines of 65536 from the page cache in a third process"
