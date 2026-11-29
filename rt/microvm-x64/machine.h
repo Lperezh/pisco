@@ -86,6 +86,7 @@ void console_init(void);
 void console_poll(void);          // new bytes: the 16550's receive interrupt
 int console_pending(void);
 extern int mc_paced;              // someone types (SW_CONSOLE=tty): the clock is the host's, and idle waits for keys
+int machine_paced(void);          // whether this host paces it (at the start, and when a snapshot goes on)
 // the network's frames for the guest (net.c): a ring in this memory that the host writes. Records: a u32 length, then
 // the frame, to a multiple of 4 bytes; w and r count bytes (the host moves w, the machine r); the host adds 1 to
 // bell and wakes it for each frame and each key typed (what an idle machine with a network waits on)
