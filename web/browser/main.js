@@ -328,8 +328,12 @@ else {
   // an app image: its module, its drive (the file layers, served below <image>/c/) and its settings (exe, registry)
   const image = await imageP;
   if (q.get('image') && !image) { console.log('pisco exit 125'); throw new Error('no image'); }
+  // a machine's programs lifted ahead of time (the config's `lifted`, by the sha256 of their image): fetched and compiled
+  // beside the title's module, loaded by the worker when the machine first meets one (worker.js host.program_image)
+  const liftedP = Promise.all(Object.entries(image?.config.lifted || {}).map(async ([sha, d]) => [sha, await WebAssembly.compile(await (await fetch(image.url + blobPath(d))).arrayBuffer())]));
   const module = image ? image.module : await WebAssembly.compile(await (await fetch(q.get('wasm'))).arrayBuffer());
   console.log(`module: fetched and compiled in ${Math.round((t1 || performance.now()) - t0)} ms (from ${Math.round(t0)} ms after the page started; the GPU ready at ${Math.round(performance.now())} ms)`);
+  const lifted = new Map(await liftedP);
   if (image) { drive = image.drive; folder = image.settings.folder; dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/'; console.log(`image: ${image.settings.name} (manifest ${image.digest})`); }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   const machine = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_co_entry');
@@ -386,7 +390,7 @@ else {
   const made = sharedMemory(1024, machine ? [need, Math.ceil(need * 1.5 / 1024) * 1024] : [65536, 32768, 16384]);
   memory = made.memory;
   console.log(`memory: shared, up to ${made.maximum >> 4} MiB${made.refused.length ? ` (refused: ${made.refused.join('; ')})` : ''}`);
-  boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side };
+  boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side, lifted };
   // (a machine's app runs on one CPU and starts no threads: no pool, whose workers cost memory: tens of MB a phone lacks)
   if (image?.config.os !== 'microvm') for (let i = 0; i < POOL; i++) startPooled(i);
   const compiled = new Map();
