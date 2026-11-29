@@ -135,6 +135,15 @@ lifts of 0.6 to 1.4 s each, and the whole modules replaced them 6 and 9 s later.
 function the lifter did not find) takes the same path, and the whole program is lifted again with the address
 meanwhile.
 
+With harfbuzz (1.2 MB) taken out of the cache, JWM came up on shallow lifts too, while the whole library took 6.5
+minutes: but JWM met 118 of harfbuzz's functions one after the other, 106 of them exported ones (pango calls them
+through the PLT), each a shallow lift of about a second, and it holds the X server grabbed while it waits, so the
+desktop stayed blank for about two minutes. A shallow module is kept until the whole one is there, so a second run
+has them all at once; for the first, lifting the exports together would trade most of those waits for one longer
+one. Two bugs found on the way: the page awaited a whole lift when a task asked a second time (an await there
+suspends every task: the guest froze for four minutes), and a module lifted again kept its name, so Chrome's cache
+gave the old one (now fetched with `cache: "no-cache"`).
+
 ## 3. One library, one lift
 
 A lifted module is keyed by the sha256 of the program's image, rebuilt from memory when its code is first met
