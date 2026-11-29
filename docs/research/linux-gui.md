@@ -375,6 +375,11 @@ on it:
   instructions or entries; a module lifted before one of them keeps what that lifter did (a librsvg lifted before
   the fixes above trapped in JWM at an instruction the current lifter lifts). Without the key (`lift-side.sh
   --tools` hashes the lifter) a lifter change lifts everything again, which is right and takes hours.
+- **Lifted code is large, and V8 gives up on it under memory pressure.** A module is about 30 times the x86-64
+  code it holds (libglycin: 2 MB of code, a 77 MB module; libgio 1.3 MB, 36 MB), and V8 makes each module's code
+  executable in one region (200 MB for libglycin). With the host's clang taking gigabytes for the next lift on the
+  same 8 GB machine, Chrome's worker died four times in the GTK runs ("V8 process OOM (Make wasm code space
+  executable)"; tabc's page went away). Lifting on another machine, and smaller modules, are the way out.
 - PISCO needs the one-CPU kernel; the desktop runs on one CPU.
 - The display is the framebuffer: no GPU. unkernel also has virtio-gpu (virgl on WebGL2) and a Vulkan driver on
   WebGPU, not tried here.
