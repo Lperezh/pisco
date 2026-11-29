@@ -168,7 +168,7 @@ win32() {
   # the 32-bit exe and its DLL: all but the last check (a C++ exception thrown in the DLL: mingw's DWARF unwinding
   # for 32-bit code is not dispatched yet; MSVC's, which Windows games use, is T1's)
   tools/build-app.sh fixtures/dll/game32/title.exe out/dll32 > out/dll32.build.log 2>&1 || { echo "dll32: build failed (out/dll32.build.log)"; return 1; }
-  out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/dll32/title.wasm fixtures/dll/game32/title.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
+  out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/dll32/app.wasm fixtures/dll/game32/title.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
   echo "dll32: $pass passed, the exception across the DLL not yet (32-bit DWARF unwinding)"; [ "$pass" = 6 ] || { tail -3 <<<"$out"; ok=1; }
   tools/build-app.sh out/mmx/mmx.exe out/mmx/wasm > out/mmx.build.log 2>&1 || { echo "mmx: build failed (out/mmx.build.log)"; return 1; }
   SW_STRICT=1 node web/run-node.mjs out/mmx/wasm/app.wasm out/mmx/mmx.exe > out/mmx/got.txt 2>&1
@@ -363,7 +363,7 @@ chrome() {
   done
   # the 32-bit apps, when the win32 step has built them
   if [ -f out/hello32/app.wasm ]; then
-    out=$(TIMEOUT=300 node tools/run-chrome.mjs out/hello32/title.wasm fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
+    out=$(TIMEOUT=300 node tools/run-chrome.mjs out/hello32/app.wasm fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
     echo "hello32: $pass passed, $(grep -c '^\[FAIL\]' <<<"$out") failed"; [ "$pass" = 7 ] || ok=1
   fi
   # the Linux app, when the linux step has built it: the same text as in Node

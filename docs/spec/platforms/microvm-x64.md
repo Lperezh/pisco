@@ -26,7 +26,7 @@ An app that may use the machine's network device says `[permissions] network = t
 
 ## Not in the specification
 
-What `pisco` does for this base is its own: `[hints.pisco] programs` and `modules` (programs compiled ahead of time
+What `pisco` does for this base is its own: `[hints.pisco] programs`, `modules` and `lifted` (programs compiled ahead of time
 into the kernel's module, or into modules of their own), lifting a program when it first runs, the disk
 (`SW_DISK`), how the network is given (`SW_NET`), and a running machine's state as one file: an AgentFS database the
 run goes on from (`SW_STATE`; `pisco run <image> --state <file | a sync server's URL>`, with `--at <snapshot id>` for another snapshot than
