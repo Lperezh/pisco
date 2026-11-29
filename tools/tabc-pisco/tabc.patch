@@ -842,10 +842,10 @@ index 43e2039..1b94adc 100644
  // How a container is doing. The states are the status dot's colours
 diff --git a/page/pisco.js b/page/pisco.js
 new file mode 100644
-index 0000000..7141dad
+index 0000000..9614d3f
 --- /dev/null
 +++ b/page/pisco.js
-@@ -0,0 +1,246 @@
+@@ -0,0 +1,245 @@
 +// PISCO in tabc's guest: an amd64 image's programs run as lifted wasm (PISCO's lifter: x86-64 to C to wasm, ahead
 +// of time), as ordinary tasks of the same unkernel kernel, instead of under an emulator.
 +//
@@ -872,7 +872,7 @@ index 0000000..7141dad
 +const ms = () => `${(performance.now() - t0).toFixed(0)} ms`;
 +
 +const fetchBytes = async (url) => {
-+  const r = await fetch(url);
++  const r = await fetch(url, { cache: "no-cache" });   // (a module lifted again keeps its name: asked again each time)
 +  if (!r.ok) throw new Error(`${url}: ${r.status}`);
 +  return new Uint8Array(await r.arrayBuffer());
 +};
@@ -1044,12 +1044,6 @@ index 0000000..7141dad
 +    // (the whole program lifted first and registered when it comes, as for a task that waits; meanwhile the
 +    // functions at the address the task waits at, its entries' last, lifted shallow)
 +    const loadAll = () => { if (!loading.has(sha)) loading.set(sha, load(sha, image, entries).catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); return 0; })); };
-+    if (wait === 3 && !loading.has(sha) && !modules.has(sha)) {
-+      if (failed.has(sha)) return 0;
-+      loadAll();
-+      const j = shallow(sha, image, lastEntry(entries));
-+      return j.state === 1 ? 1 : -1;
-+    }
 +    // wait 4: a miss, code a registered program has no function for (an address taken the lifter did not see,
 +    // the last entry): lifted again with it, the module registered again; asked again by the task until then (-1)
 +    if (wait === 4) {
@@ -1062,13 +1056,18 @@ index 0000000..7141dad
 +      if (j.state === 1 || w?.state === 1) return 1;
 +      return j.state === 0 && (!w || w.state === 0) ? 0 : -1;
 +    }
++    // Nothing here waits for a lift (an await suspends the whole kernel, every task): a module compiled already is
++    // registered at once; otherwise a task that can go to qemu-user goes (-1), and one that cannot gets the
++    // functions at its address shallow and sleeps (-1, wait 3) while the whole program is lifted
++    if (modules.has(sha) || registered.has(sha)) { loadAll(); return loading.get(sha); }
++    if (failed.has(sha)) return 0;
++    if (wait === 3) { loadAll(); const j = shallow(sha, image, lastEntry(entries)); return j.state === 1 ? 1 : -1; }
++    if (!qemu) { loadAll(); return loading.get(sha); }
 +    // (a second for the host to answer: one lifted already, for another container, comes back at once)
-+    if (!wait && !loading.has(sha) && !modules.has(sha) && qemu) {
-+      const m = await Promise.race([lift(sha, image, entries), new Promise((r) => setTimeout(r, 1000, null))]);
-+      if (!m) return -1;
-+    }
-+    if (!loading.has(sha)) loading.set(sha, load(sha, image, entries).catch((e) => { log(`${sha.slice(0, 16)}: ${e}`); return 0; }));
-+    return loading.get(sha);
++    if (loading.has(sha)) return -1;
++    const m = await Promise.race([lift(sha, image, entries), new Promise((r) => setTimeout(r, 1000, null))]);
++    if (!m) return -1;
++    loadAll(); return loading.get(sha);
 +  });
 +  rt = new WebAssembly.Instance(runtime, {
 +    env: { memory: kmem },
