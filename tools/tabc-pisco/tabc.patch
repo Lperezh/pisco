@@ -863,10 +863,10 @@ index 43e2039..1b94adc 100644
  // How a container is doing. The states are the status dot's colours
 diff --git a/page/pisco.js b/page/pisco.js
 new file mode 100644
-index 0000000..54e9b9f
+index 0000000..1d9a6cc
 --- /dev/null
 +++ b/page/pisco.js
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,283 @@
 +// PISCO in tabc's guest: an amd64 image's programs run as lifted wasm (PISCO's lifter: x86-64 to C to wasm, ahead
 +// of time), as ordinary tasks of the same unkernel kernel, instead of under an emulator.
 +//
@@ -1147,3 +1147,6 @@ index 0000000..54e9b9f
 +}
 +
 +export const stats = () => rt?.exports.pisco_stats();
++// (for a debugger attached to the guest's worker: pisco_trace(2) logs every system call, pisco_trace(0) stops)
++globalThis.pisco_trace = (t) => rt?.exports.pisco_trace(t);
++globalThis.pisco_stats = stats;

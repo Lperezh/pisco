@@ -32,6 +32,9 @@ if [ -n "${SHALLOW:-}" ]; then entries=(--shallow "$SHALLOW" "${entries[@]}"); S
 "$root/target/release/lifter" "$elf" "$d/app.c" --split "${SPLIT:-16}" --user "$name" "${entries[@]}" > "$d/lifter.log" 2>&1 || { cat "$d/lifter.log" >&2; exit 1; }
 JOBS=${JOBS:-$(nproc)}
 CF="--target=wasm32-wasip1 -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext -mllvm -wasm-enable-sjlj ${OPT:--O2} -fno-strict-aliasing -I$root/rt -Wno-everything -DGUEST_BITS=64 -DGUEST_MACHINE=1 -DGUEST_LINUX=1 -DGUEST_POLL_FLAGS=1 -mtail-call -fPIC -ffreestanding ${SLOW:-}"
-ls "$d"/app*.c | xargs -P "$JOBS" -I{} sh -c '"$2"/memslot.sh $(($(stat -c %s "{}") * 400)) "$0"/clang $1 -c "{}" -o "{}.o"' "$W" "$CF" "$root/tools/tabc-pisco"
+# (a shallow lift's compiles skip the book: a few MB of C each, for a task that waits; queued behind a whole lift's
+# reservations, one took 42 s instead of 1 and gtk3-demo's start waited with it)
+slot="$root/tools/tabc-pisco/memslot.sh"; [ -n "${SHALLOW:-}" ] && slot=env
+ls "$d"/app*.c | xargs -P "$JOBS" -I{} sh -c '[ "$2" = env ] && exec "$0"/clang $1 -c "{}" -o "{}.o"; "$2" $(($(stat -c %s "{}") * 400)) "$0"/clang $1 -c "{}" -o "{}.o"' "$W" "$CF" "$slot"
 "$W/wasm-ld" -shared --experimental-pic --export="${name}_program" --unresolved-symbols=import-dynamic -o "$out.part" "$d"/app*.c.o
 mv "$out.part" "$out"
