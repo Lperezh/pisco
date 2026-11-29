@@ -397,7 +397,7 @@ static void first_tier(Cpu *c, u64 pc) {
   leave(x, EV_SYSCALL, pc);   // execve; should it fail, the task goes on here and waits for the lift
 }
 // A task that cannot be started again (it has done more than load) and meets code not lifted yet sleeps in the
-// kernel while the host lifts it, and tries again: half a second of nanosleep, with RAX kept (v[29][0]) and given
+// kernel while the host lifts it, and tries again: 0.2 s of nanosleep, with RAX kept (v[29][0]) and given
 // back as it was. The kernel runs the other tasks meanwhile (waiting in the page would stop them all: the page's
 // answer suspends the kernel's one thread).
 enum { WAIT_PEND = 0x10000 };
@@ -406,7 +406,7 @@ static void sleep_retry(Cpu *c, u64 pc) {
   Ctx *x = cur; struct kw_regs *k = x->kr;
   lift_pending = 0; asked_pc = 0; relift_pc = 0;
   if (!st_slept++ || trace) logf_("pisco: a task waits for the lift of code at 0x%llx, asleep (the others run)", pc);
-  u64 ts[2] = { 0, 500000000 }, scr = (R[RSP] - 16384) & ~15ull;
+  u64 ts[2] = { 0, 200000000 }, scr = (R[RSP] - 16384) & ~15ull;   // (0.2 s: a shallow lift takes about a second)
   mmu_write(c, mmu_u, scr, 16, pc, ts);
   k->v[29][0] = R[RAX];
   k->x[0] = scr; k->x[1] = 0; k->x[8] = 101; k->x[X_PEND] = WAIT_PEND; k->x[X_NEXT] = pc;

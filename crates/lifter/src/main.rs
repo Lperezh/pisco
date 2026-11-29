@@ -2817,7 +2817,13 @@ fn lift() {
         let mut sites: BTreeMap<u64, usize> = BTreeMap::new();
         for (e, f) in &funcs {
             if img.jumps.contains_key(e) { continue; }
-            for r in f.rets.iter().filter(|r| f.insns.contains_key(r) && f.leaders.contains(r)) { sites.entry(*r).or_insert(index[e]); }
+            // (a return address decoded by two functions, one of them from an entry that is no function's start,
+            // which ran into the real one: entered in the closest, the one that starts last before it; librsvg's
+            // bogus 0xb2083 took 0xba6c6, after __tls_get_addr, from 0xba6b9, and ran into a gap of its decoding)
+            for r in f.rets.iter().filter(|r| f.insns.contains_key(r) && f.leaders.contains(r)) {
+                let k = sites.entry(*r).or_insert(index[e]);
+                if *e <= *r && entries.iter().nth(*k).map_or(true, |&o| o > *r || o < *e) { *k = index[e]; }
+            }
         }
         writeln!(out, "const unsigned rt_resume_count={};", sites.len()).unwrap();
         writeln!(out, "const u64 rt_resume_at[]={{{}0}};", sites.keys().map(|a| format!("0x{a:x}ull,")).collect::<String>()).unwrap();
