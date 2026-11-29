@@ -334,8 +334,12 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   image). A signal's frame goes below x86-64's red zone (the lifted Xorg loads every font), a function the lifter
   missed is lifted again with the task asleep, and the lifter takes an address taken in code as an entry even inside
   the function it decodes (JWM on x86-64). With Xorg drawing into the framebuffer itself (`ShadowFB` off), the lifted
-  desktop is faster than kwemu's on every measure (xterm's start, its scroll, `xsetroot`).
-- **Next**: the network in the page.
+  desktop is faster than kwemu's on every measure (xterm's start, its scroll, `xsetroot`). A task that cannot go to
+  qemu-user gets the functions at its address lifted shallow in about a second. GTK 3's `gtk3-demo` (60 libraries,
+  glycin's Rust image loaders) maps its window; on the way, the lifter bounds Rust's jump tables (a range carried
+  back, a table read up to the next object) and the page and supervisor stop waiting on held connections and stale
+  locks.
+- **Next**: GTK 3 drawn whole; the network in the page.
 
 ## Known limits
 
