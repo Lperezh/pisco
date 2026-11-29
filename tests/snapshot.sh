@@ -41,7 +41,7 @@ SW_STATE=$d/linux.db SW_SNAPSHOT_ON=READYSNAP SW_CONSOLE=tty SW_CMDLINE="$cmd" t
 grep -q '^pisco: snapshot .* chunks of [0-9]* KiB' $d/linux1.txt || fail "Linux took no snapshot ($d/linux1.txt)"
 at=$(tr -d '\r' < $d/linux1.txt | sed -n 's/^count at the snapshot: \([0-9]*\)$/\1/p' | tail -1)
 input2() ({ printf '%s\n' 'echo "note: $(cat note), X=$X, count: $(cat count)"; sleep 2; echo "after 2 s: $(cat count), in $(pwd)"' \
-    'echo "written after going on" >> note; echo "read back: $(tr "\n" "|" < note)"' \
+    'echo "written after going on" >> note; echo "read back: $(while read l; do printf "%s|" "$l"; done < note)"' \
     'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null'; sleep 600; })
 SW_STATE=$d/linux.db SW_CONSOLE=tty timeout 600 node web/run-node.mjs $img < <(input2) > $d/linux2.txt 2>&1
 out=$(tr -d '\r' < $d/linux2.txt)
