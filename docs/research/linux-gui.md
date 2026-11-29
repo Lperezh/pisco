@@ -52,6 +52,12 @@ until a signal's frame was moved below x86-64's red zone ([Fast](#4-fast)).
 - **More X programs, each lifted the first time it runs** (`GUI_APPS=1`, `apps.sh`): xcalc, xmessage and xfontsel
   (Xaw, Xmu, Xt), on qemu-user the first time and lifted the next:
   ![xcalc, xmessage and xfontsel beside xterm, x86-64, lifted](../img/linux-gui-x86-64-apps.png)
+- **GTK 3, lifted.** `gtk3-demo` and `gtk3-widget-factory` (about 60 libraries, glycin's Rust image loaders, SVG
+  icons through librsvg) draw and take the pointer; a demo started from the list opens its window. Getting there
+  fixed a dozen gaps (Rust's jump tables in the lifter, epoll events that overran a stack canary, held browser
+  connections, stale locks, a library lifted twice); gtk3-demo starts again in 5 to 7 s, against 4 to 5 on kwemu
+  ([GTK 3](#2-any-program-at-once-a-first-tier)):
+  ![gtk3-widget-factory, x86-64, lifted](../img/linux-gui-x86-64-gtk3-widgets.png)
 
 ## 1. A desktop in a tab
 
