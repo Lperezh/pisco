@@ -842,10 +842,10 @@ index 43e2039..1b94adc 100644
  // How a container is doing. The states are the status dot's colours
 diff --git a/page/pisco.js b/page/pisco.js
 new file mode 100644
-index 0000000..9614d3f
+index 0000000..aadbbd9
 --- /dev/null
 +++ b/page/pisco.js
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,255 @@
 +// PISCO in tabc's guest: an amd64 image's programs run as lifted wasm (PISCO's lifter: x86-64 to C to wasm, ahead
 +// of time), as ordinary tasks of the same unkernel kernel, instead of under an emulator.
 +//
@@ -968,6 +968,15 @@ index 0000000..9614d3f
 +  // (urgent: a task waits for it, and the host lifts it before those lifted for a later run)
 +  const lifting = new Map(), urgentOnes = new Set();
 +  const failed = new Set();   // (a task waiting for one of these is told 0: it gets SIGILL, not a sleep for ever)
++  // A whole lift a task waits for (urgent, or again with a miss) holds its request open until it is done, and the
++  // supervisor does them one at a time: two at most are sent, the others wait here. The browser has six connections
++  // to the supervisor, and a shallow lift (seconds) or a guest's file behind six held ones waited as long as libgtk's
++  // lift (half an hour): gtk-query-immodules-3.0 asleep with all the shallow lifts it needed done but one.
++  let held = 0; const heldQueue = [];
++  const holding = async (send) => {
++    if (held >= 2) await new Promise((r) => heldQueue.push(r)); else held++;
++    try { return await send(); } finally { const next = heldQueue.shift(); if (next) next(); else held--; }
++  };
 +  const lift = (sha, image, entries, urgent = false) => {
 +    if (urgent && lifting.has(sha) && !urgentOnes.has(sha)) lifting.delete(sha);   // (asked again, ahead of the queue)
 +    if (urgent) urgentOnes.add(sha);
@@ -976,7 +985,8 @@ index 0000000..9614d3f
 +      // 202; the browser's six connections to the supervisor, which the guest's files come through too, stay free)
 +      const t = performance.now();
 +      const body = new Uint8Array(image.length + entries.length); body.set(image); body.set(entries, image.length);
-+      const r = await fetch(new URL(`lift?sha=${sha}&len=${image.length}${urgent ? "&urgent=1" : "&background=1"}`, BASE), { method: "POST", body });
++      const send = () => fetch(new URL(`lift?sha=${sha}&len=${image.length}${urgent ? "&urgent=1" : "&background=1"}`, BASE), { method: "POST", body });
++      const r = await (urgent ? holding(send) : send());
 +      if (r.status === 202) { lifting.delete(sha); return null; }
 +      if (urgent) log(`lifting a program met for the first time (${image.length} bytes, sha256 ${sha.slice(0, 16)}), for a task that waits: once, on the host`);
 +      if (!r.ok) { log(`could not lift it: ${await r.text()}`); failed.add(sha); return null; }
@@ -994,7 +1004,7 @@ index 0000000..9614d3f
 +      const t = performance.now();
 +      log(`${sha.slice(0, 16)} has no function at 0x${miss}: lifting it again with one, for a task that waits`);
 +      const body = new Uint8Array(image.length + entries.length); body.set(image); body.set(entries, image.length);
-+      const r = await fetch(new URL(`lift?sha=${sha}&len=${image.length}&miss=${miss}`, BASE), { method: "POST", body });
++      const r = await holding(() => fetch(new URL(`lift?sha=${sha}&len=${image.length}&miss=${miss}`, BASE), { method: "POST", body }));
 +      if (!r.ok) { log(`could not lift it again: ${await r.text()}`); job.state = 0; return; }
 +      const m = await WebAssembly.compile(await r.arrayBuffer());
 +      modules.set(sha, () => Promise.resolve(m));

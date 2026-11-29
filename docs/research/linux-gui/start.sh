@@ -15,6 +15,7 @@ if [ -n "$LATIN_FONTS" ]; then
   mkfontdir /usr/share/fonts/misc
 fi
 # no virtual console in this kernel: Xorg shares a stand-in for one (-sharevts) and never switches (-novtswitch)
+# (-s 0 -dpms: no screen saver; X blanks the screen after ten idle minutes, which looked like a hang)
 [ -e /dev/tty0 ] || ln -sf /dev/console /dev/tty0; [ -e /dev/tty7 ] || ln -sf /dev/console /dev/tty7
 mkdir -p /etc/X11/xorg.conf.d /tmp/.X11-unix
 cat > /etc/X11/xorg.conf <<'CONF'
@@ -66,7 +67,7 @@ SHADOWFB=${SHADOWFB:-off}
 t0=$(date +%s)
 # (XORG_ARGS: more of Xorg's options, -dumbSched for one; XORG_QEMU: Xorg on qemu-user, the x86-64 oracle)
 X=Xorg; [ -n "$XORG_QEMU" ] && X="/.pisco/qemu-x86_64 /usr/libexec/Xorg"
-$X :0 vt7 -sharevts -novtswitch -nolisten tcp -keeptty ${XORG_ARGS} > /tmp/xorg.out 2>&1 &
+$X :0 vt7 -sharevts -novtswitch -nolisten tcp -keeptty -s 0 -dpms ${XORG_ARGS} > /tmp/xorg.out 2>&1 &
 # (if Xorg ends, the end of what it said, on the console: "XORG-EXITED", then "XORG:" lines)
 xpid=$!; ( while kill -0 $xpid 2>/dev/null; do sleep 2; done; echo "XORG-EXITED"; tail -40 /tmp/xorg.out | sed "s/^/XORG: /" ) &
 for i in $(seq 120); do [ -e /tmp/.X11-unix/X0 ] && break; sleep 0.5; done
