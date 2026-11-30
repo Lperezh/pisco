@@ -82,11 +82,13 @@ static int match(const char *pat, const char *name) {   // 8.3 wildcards, case-i
 static char find_pat[16]; static u16 find_attr;
 static void collect(void *ctx, const char *name, int dir, u64 size) {
   (void)ctx;
-  if (found_n >= 4096 || strlen(name) > 12) return;
+  size_t len = strlen(name);
+  if (found_n >= 4096 || len >= sizeof found[0].name) return;
   if (dir && !(find_attr & 0x10)) return;
   if (!match(find_pat, name)) return;
   Found *e = &found[found_n++];
-  for (int i = 0; i < 13; i++) e->name[i] = (char)(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+  for (size_t i = 0; i < len; i++) e->name[i] = (char)(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+  e->name[len] = 0;
   e->attr = dir ? 0x10 : 0x20; e->size = (u32)size;
 }
 static int find_next(void) {

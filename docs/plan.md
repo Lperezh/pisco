@@ -32,6 +32,7 @@ packages  Doom as a console app, XCL's   Stockfish, SimpleTriangleDesktop,      
 | Linux x64 | `base/linux-x64:1` | `rt/linux-x64/` | fastfetch 2.71.0; neofetch 7.1.0 on bash and busybox, its processes forked and executed; cowsay on perl 5.44 ([fastfetch.md](fastfetch.md), [neofetch.md](neofetch.md), [cowsay.md](cowsay.md)) | threads, signals, a file system that can be written | statically linked command-line programs |
 | Microvm x64 | `base/microvm-x64:1` | `rt/microvm-x64/` | Linux 6.18 and busybox lifted, an image: `/init`'s programs as on QEMU, a shell to type into, in Node and the page ([linux.md](linux.md)); a virtio disk; a network in Node | the network in the page | Linux itself, lifted, and its programs |
 | PS5 | `base/ps5:1` | `rt/ps5/` | the raymarching tech demo v1.4 (CPU-drawn, AVX2 and FMA): its three scenes, pad and music ([ps5.md](ps5.md)) | more system functions, a GPU (AGC) app, images by `pisco build` | PS5 homebrew |
+| DOS | `base/dos:1` | `rt/dos/` | Daggerfall into Privateer's Hold, with digital effects and FM music ([daggerfall.md](daggerfall.md)) | saving and loading in the page | 32-bit DOS extender apps |
 
 A new runtime is a new folder and a new base; a new app of an existing runtime is a recipe.
 

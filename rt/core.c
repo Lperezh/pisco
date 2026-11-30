@@ -46,9 +46,8 @@ int rt_fn_index(u64 t) {
   return lo < fn_count && fn_addrs[lo] == t ? (int)lo : -1;
 }
 void rt_dispatch(Cpu *c, u64 t) {
-  unsigned lo = 0, hi = fn_count;
-  while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
-  if (lo < fn_count && fn_addrs[lo] == t) { fn_ptrs[lo](c); return; }
+  int i = rt_fn_index(t);
+  if (i >= 0) { fn_ptrs[i](c); return; }
 #ifdef GUEST_DOS
   if (dos_call_copy(c, t)) return;
 #endif

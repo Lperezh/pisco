@@ -670,6 +670,14 @@ said it came from address 0, because `fxsave` is a helper of `rt/cpu.h` and saw 
 address, not the caller's. With those, `pisco build recipes/linux` makes the image, and the same shell answers in a
 terminal, through a pipe and in the page.
 
+### 3.35 Daggerfall on a DOS runtime (2026-11-28)
+
+The lifter reads the 32-bit LE program inside `FALL.EXE`. The DOS runtime supplies the extender and hardware
+services it uses. The renderer patches instructions and copies lighting routines to the heap, so the lifted code
+reads the patched fields where the routines run. The game reaches Privateer's Hold in Node and headless Chrome,
+with sound through the lifted HMI drivers. [The Daggerfall guide](daggerfall.md) has the run instructions and
+comparison with DOSBox.
+
 ## 4. Roadblocks
 
 ### Resolved

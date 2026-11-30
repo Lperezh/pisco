@@ -376,9 +376,14 @@ fn musttail_indirect() -> bool {
     static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *M.get_or_init(|| std::env::var("LIFTER_MUSTTAIL").map(|v| v == "2").unwrap_or(false))
 }
-fn tail_jump(t: u64) -> String {
+fn tail_jump(t: u64, dos: bool) -> String {
     static MUSTTAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *MUSTTAIL.get_or_init(|| std::env::var_os("LIFTER_MUSTTAIL").is_some()) { format!("__attribute__((musttail)) return f_{t:x}(c);") } else { format!("f_{t:x}(c);return;") }
+    let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
+    if *MUSTTAIL.get_or_init(|| std::env::var_os("LIFTER_MUSTTAIL").is_some()) {
+        format!("{save_flags}__attribute__((musttail)) return f_{t:x}(c);")
+    } else {
+        format!("{save_flags}f_{t:x}(c);return;")
+    }
 }
 /// A near branch or call with its target in the instruction (far ones exist in 32-bit code).
 fn is_near(i: &Instruction) -> bool {
@@ -1542,7 +1547,7 @@ impl Emit<'_> {
             if f.insns.contains_key(&t) && f.leaders.contains(&t) && (t == entry || !cut.contains(&t)) {
                 format!("goto L_{t:x};")
             } else if entries.contains(&t) {
-                tail_jump(t)
+                tail_jump(t, false)
             } else {
                 format!("rt_call(c,0x{t:x}ull);return;") // no lifted code there: the runtime reports it if reached
             }
@@ -1723,7 +1728,7 @@ impl Emit<'_> {
                         if f.insns.contains_key(t) && f.leaders.contains(t) {
                             write!(s, "case 0x{t:x}ull:goto L_{t:x};").unwrap();
                         } else if entries.contains(t) {
-                            write!(s, "case 0x{t:x}ull:{}", tail_jump(*t)).unwrap();
+                            write!(s, "case 0x{t:x}ull:{}", tail_jump(*t, false)).unwrap();
                         } // else: no instruction starts there, the table was read too far; the runtime reports it if taken
                     }
                     s.push('}');
@@ -1892,100 +1897,6 @@ impl Emit<'_> {
         })
     }
 
-    /// A DOS app (dos.rs): the instructions of a protected-mode program under a DOS extender, each a call of the
-    /// runtime (rt/dos/): software interrupts, I/O ports, segment registers and far calls. None: the emitters shared
-    /// with other 32-bit apps lift it.
-    fn dos_insn(&mut self, i: &Instruction) -> Option<String> {
-        use Mnemonic as M;
-        let next = i.next_ip();
-        let reg = |n: u32| i.op_kind(n) == OpKind::Register;
-        let sreg = |n: u32| reg(n) && i.op_register(n).is_segment_register();
-        let seg_index = |r: Register| match r { Register::ES => 0, Register::CS => 1, Register::SS => 2, Register::DS => 3, Register::FS => 4, _ => 5 };
-        let port = || if (reg(0) && i.op0_register() == Register::DX && i.mnemonic() == M::Out) || (i.mnemonic() == M::In && reg(1) && i.op_register(1) == Register::DX) { "(u16)R[RDX]".to_string() }
-            else { format!("0x{:x}", if i.mnemonic() == M::In { i.immediate(1) } else { i.immediate(0) }) };
-        let slot = i.stack_pointer_increment().unsigned_abs();
-        Some(match i.mnemonic() {
-            M::Int => format!("rt_int(c,0x{:x},&f);", i.immediate(0) & 0xFF),
-            M::Int3 => format!("rt_int(c,3,&f);"),
-            M::In => wr(i, 0, &format!("rt_in(c,{},{})", port(), i.op_register(0).size())),
-            M::Out => format!("rt_out(c,{},{},{});", port(), i.op_register(1).size(), rreg(i.op_register(1))),
-            M::Cli => "rt_cli(c);".into(),
-            M::Sti => "rt_sti(c);".into(),
-            M::Hlt => "rt_hlt(c);".into(),
-            M::Mov if sreg(0) => format!("rt_wseg(c,{},(u16){});", seg_index(i.op0_register()), rd(i, 1)),
-            M::Mov if sreg(1) => wr(i, 0, &format!("rt_rseg(c,{})", seg_index(i.op_register(1)))),
-            M::Push if sreg(0) => format!("PUSH{b}(rt_rseg(c,{}));", seg_index(i.op_register(0)), b = slot * 8),
-            M::Pop if sreg(0) => format!("{{u32 t=POP{b}();rt_wseg(c,{},(u16)t);}}", seg_index(i.op_register(0)), b = slot * 8),
-            // a far pointer (offset, then selector) into a register and a segment register
-            M::Les | M::Lds | M::Lfs | M::Lgs | M::Lss => {
-                let s = match i.mnemonic() { M::Les => 0, M::Lss => 2, M::Lds => 3, M::Lfs => 4, _ => 5 };
-                let w = i.op0_register().size();
-                format!("{{u32 a_={};u16 s_=M16(a_+{w});{}rt_wseg(c,{s},s_);}}", ea(i), wr(i, 0, &format!("M{}(a_)", w * 8)))
-            }
-            // far calls and returns: the selector is pushed and popped beside the offset; the code is all one segment
-            M::Call if i.is_call_far_indirect() => format!("{{u32 a_={};u32 t=M32(a_);u16 s_=M16(a_+4);PUSH32(rt_rseg(c,1));PUSH32(0x{next:x}u);dos_call_far(c,s_,t);}}", ea(i)),
-            M::Call if i.is_call_far() => format!("PUSH32(rt_rseg(c,1));PUSH32(0x{next:x}u);dos_call_far(c,0x{:x},0x{:x}u);", i.far_branch_selector(), i.far_branch32()),
-            M::Jmp if i.is_jmp_far_indirect() => format!("{{u32 t=M32({});rt_call(c,t);return;}}", ea(i)),
-            // (a far return to a default interrupt handler: chaining to the vector it replaced, `push cs:eip; retf`)
-            M::Retf => format!("{{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+{});c->eflags=eflags_get(c,&f);if(dos_is_stub(t_))dos_stub(c,t_);return;}}", 8 + if i.op_count() == 1 { i.immediate(0) } else { 0 }),
-            // an interrupt handler's return: EIP, CS and EFLAGS (the runtime pushed them: rt/dos/irq.c)
-            // (the end of an interrupt's handler, however deep in its calls: rt/dos/irq.c dos_iret)
-            M::Iretd => "{u32 t=M32(R[RSP]+8);R[RSP]=(u32)(R[RSP]+12);eflags_set(c,&f,t);dos_iret(c);return;}".into(),
-            // the descriptor checks of a flat program: every selector is readable, its limit 4 GiB
-            M::Verr | M::Verw => "f.zf=1;".into(),
-            M::Lsl | M::Lar => format!("{}f.zf=1;", wr(i, 0, if i.mnemonic() == M::Lsl { "0xFFFFFFFFu" } else { "0x00CFF300u" })),
-            M::Smsw => wr(i, 0, "0x1u"),
-            // CR0 (an FPU check toggles its bits): protected mode and a coprocessor, and writes change nothing
-            M::Mov if reg(1) && i.op_register(1).is_cr() => wr(i, 0, "0x11u"),
-            M::Mov if reg(0) && i.op0_register().is_cr() => String::new(),
-            M::Sidt | M::Sgdt => format!("{{u32 a_={};M16(a_)=0x7FF;M32(a_+2)=0;}}", ea(i)),
-            // port strings (the VGA's palette: `rep outsb` to 3C9h): DS:ESI to the port DX, the port to ES:EDI
-            M::Outsb | M::Outsw | M::Outsd | M::Insb | M::Insw | M::Insd => {
-                let n = match i.mnemonic() { M::Outsb | M::Insb => 1, M::Outsw | M::Insw => 2, _ => 4 };
-                let src = match i.segment_prefix() { Register::ES => "c->sb[0]", Register::FS => "c->fs_base", Register::GS => "c->gs_base", Register::CS | Register::SS => "0", _ => "c->sb[3]" };
-                let one = if matches!(i.mnemonic(), M::Outsb | M::Outsw | M::Outsd) {
-                    format!("rt_out(c,(u16)R[RDX],{n},M{u}((u32)(R[RSI]+{src})));R[RSI]=(u32)(R[RSI]+d);", u = n * 8)
-                } else {
-                    format!("M{u}((u32)(R[RDI]+c->sb[0]))=(u{u})rt_in(c,(u16)R[RDX],{n});R[RDI]=(u32)(R[RDI]+d);", u = n * 8)
-                };
-                if i.has_rep_prefix() { format!("{{s32 d=f.df?-{n}:{n};while((u32)R[RCX]){{{one}R[RCX]=(u32)(R[RCX]-1);}}}}") } else { format!("{{s32 d=f.df?-{n}:{n};{one}}}") }
-            }
-            // string instructions: the destination is ES:EDI, the source DS:ESI (or the override's segment)
-            _ if i.is_string_instruction() && !matches!(i.mnemonic(), M::Insb | M::Insw | M::Insd | M::Outsb | M::Outsw | M::Outsd) => {
-                use M::*;
-                let (kind, n) = match i.mnemonic() {
-                    Movsb => ("movs", 1), Movsw => ("movs", 2), Movsd => ("movs", 4), Stosb => ("stos", 1), Stosw => ("stos", 2), Stosd => ("stos", 4),
-                    Lodsb => ("lods", 1), Lodsw => ("lods", 2), Lodsd => ("lods", 4), Cmpsb => ("cmps", 1), Cmpsw => ("cmps", 2), Cmpsd => ("cmps", 4),
-                    Scasb => ("scas", 1), Scasw => ("scas", 2), Scasd => ("scas", 4), _ => return None,
-                };
-                if (0..i.op_count()).any(|k| matches!(i.op_kind(k), OpKind::MemorySegSI | OpKind::MemoryESDI)) { return None; }
-                let src = match i.segment_prefix() { Register::ES => "c->sb[0]", Register::FS => "c->fs_base", Register::GS => "c->gs_base", Register::CS | Register::SS => "0", _ => "c->sb[3]" };
-                let u = n * 8;
-                let (di, si) = ("R[RDI]=(u32)(R[RDI]+d);", "R[RSI]=(u32)(R[RSI]+d);");
-                let (dst_a, src_a) = ("(u32)(R[RDI]+c->sb[0])".to_string(), format!("(u32)(R[RSI]+{src})"));
-                let one = match kind {
-                    "stos" => format!("M{u}({dst_a})=(u{u})R[0];{di}"),
-                    "movs" => format!("M{u}({dst_a})=M{u}({src_a});{di}{si}"),
-                    "lods" => format!("{}{si}", wreg(reg_of(n), &format!("M{u}({src_a})"))),
-                    "cmps" => format!("(void)sub{u}(&f,M{u}({src_a}),M{u}({dst_a}),0);{di}{si}"),
-                    _ => format!("(void)sub{u}(&f,(u{u})R[0],M{u}({dst_a}),0);{di}"),
-                };
-                let dir = format!("s32 d=f.df?-{n}:{n};");
-                let dec = "R[RCX]=(u32)(R[RCX]-1);";
-                let rep = i.has_rep_prefix() || i.has_repne_prefix();
-                match kind {
-                    "movs" if rep => format!("dos_rep_movs(c,f.df,{n},{src});"),
-                    "stos" if rep => format!("dos_rep_stos(c,f.df,{n});"),
-                    "lods" if rep => format!("{{{dir}while((u32)R[RCX]){{{one}{dec}}}}}"),
-                    _ if i.has_repe_prefix() => format!("{{{dir}while((u32)R[RCX]){{{one}{dec}if(!f.zf)break;}}}}"),
-                    _ if i.has_repne_prefix() => format!("{{{dir}while((u32)R[RCX]){{{one}{dec}if(f.zf)break;}}}}"),
-                    _ => format!("{{{dir}{one}}}"),
-                }
-            }
-            _ => return None,
-        })
-    }
-
     /// An instruction the lifter has no code for: counted, and a stop if it is ever reached.
     fn not_lifted(&mut self, i: &Instruction) -> String {
         let mut text = String::new();
@@ -2004,7 +1915,7 @@ impl Emit<'_> {
         let m = i.mnemonic();
         let (ip, next) = (i.ip(), i.next_ip());
         if self.img.dos {
-            if let Some(s) = self.dos_insn(i) {
+            if let Some(s) = dos::insn(i) {
                 return Some(s);
             }
         }
@@ -2022,14 +1933,15 @@ impl Emit<'_> {
         }
         let bits = if i.op_count() > 0 && matches!(i.op_kind(0), OpKind::Register | OpKind::Memory) { opsize(i, 0) * 8 } else { 32 };
         let cut = self.cut;
-        let dos = if self.img.dos { "c->eflags=eflags_get(c,&f);" } else { "" }; // (a tail jump: the flags go along)
+        let dos = self.img.dos;
         let goto = |t: u64| -> String {
             if f.insns.contains_key(&t) && f.leaders.contains(&t) && (t == entry || !cut.contains(&t)) {
                 format!("goto L_{t:x};")
             } else if entries.contains(&t) {
-                format!("{dos}{}", tail_jump(t))
+                tail_jump(t, dos)
             } else {
-                format!("{dos}rt_call(c,0x{t:x}u);return;") // no lifted code there: the runtime reports it if reached
+                let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
+                format!("{save_flags}rt_call(c,0x{t:x}u);return;") // no lifted code there: the runtime reports it if reached
             }
         };
         let slot = i.stack_pointer_increment().unsigned_abs() as usize; // bytes pushed or popped
@@ -2335,7 +2247,7 @@ impl Emit<'_> {
             // fallthrough into code this function does not hold (another function's entry)
             if prev_next != 0 && !f.insns.contains_key(&prev_next) {
                 if entries.contains(&prev_next) {
-                    writeln!(s, "{}", tail_jump(prev_next)).unwrap();
+                    writeln!(s, "{}", tail_jump(prev_next, self.img.dos)).unwrap();
                 } else {
                     writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap(); // runs off decoded code: not reached by real code
                 }
