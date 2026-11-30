@@ -27,6 +27,7 @@ be combined in one program is in [LICENSING.md](LICENSING.md).
 | [UPX](https://github.com/upx/upx) | GPL-2.0-or-later with its exception | unpacks a packed DLL so the oracle can trace calls into it | a tool, not in the repository |
 | [stb_truetype](https://github.com/nothings/stb) (commit `9f755b6`) | MIT OR Unlicense | `rt/windows-x86/third_party/stb_truetype.h`: reads TrueType fonts and rasterises their glyphs for gdi32's text (`rt/windows-x86/font.c`) | copied unchanged |
 | [stb_vorbis](https://github.com/nothings/stb) v1.25 (commit `6b5799b`) | MIT OR Unlicense | `rt/windows-x86/third_party/stb_vorbis.c`: decodes Ogg Vorbis for FMOD 3 (`rt/windows-x86/audio_decode.c`) | copied unchanged |
+| [Nuked OPL3](https://github.com/nukeykt/Nuked-OPL3) 1.8 | LGPL-2.1-or-later | `rt/dos/third_party/opl3.c` and `opl3.h` implement the DOS runtime's FM chip | copied unchanged |
 | [stb_image](https://github.com/nothings/stb) v2.34 (commit `1da9ade`) | MIT OR Unlicense | `rt/windows-x64/third_party/stb_image.h`: decodes PNG for the Windows Imaging Component (`rt/windows-x64/wic.c`) | copied unchanged |
 | [minimp3](https://github.com/lieff/minimp3) (commit `48e3a08`) | CC0-1.0 | `rt/windows-x86/third_party/minimp3.h`: decodes MP3 for FMOD 3 (`rt/windows-x86/audio_decode.c`) | copied unchanged |
 | [PipeWire](https://pipewire.org), wireplumber | MIT | the oracle's sound device (`tools/oracle-wine/pipewire.conf`: a null sink Wine plays into, recorded with ffmpeg) | tools of the machine, not in the repository |

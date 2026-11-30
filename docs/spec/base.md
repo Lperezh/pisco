@@ -46,7 +46,7 @@ sources = ["rt/windows-x86/d3d9*.c"]
 | `platform` | the system it imitates ([platforms/](platforms/)) |
 | `stability` | `stable` or `experimental` ([README.md](README.md#stability)) |
 | `architecture` | OCI's name of its CPU: `386`, `amd64` |
-| `os` | `windows`, `linux`, `microvm`, `ps5` |
+| `os` | `windows`, `linux`, `microvm`, `ps5`, `dos` |
 | `provides` | the system libraries (DLLs; the PS5's modules) it answers for without a library, as an import table names them; an app may import from them |
 | `cpu.features` | the virtual CPU an app gets when its recipe does not say ([recipe.md](recipe.md#cpu-features)) |
 | `registry` | the registry every app of the base sees; a recipe's values are added and win |
@@ -87,3 +87,4 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 | `base/linux-x64:1` | `linux-x64` | stable | Linux at its system calls, for statically linked x86-64 programs |
 | `base/microvm-x64:1` | `microvm-x64` | experimental | a small x86-64 machine, for a kernel and its programs |
 | `base/ps5:1` | `ps5` | experimental | the PS5's system libraries, for homebrew |
+| `base/dos:1` | `dos` | experimental | a DOS extender, DOS services and PC hardware for 32-bit protected-mode programs |

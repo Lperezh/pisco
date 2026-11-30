@@ -6,8 +6,8 @@
 # (-DGUEST_BITS=32), the stdcall argument sizes of its imports (tools/stdcall-sizes.sh, needs llvm-mingw's
 # import libraries), and its own memory layout: see "the memory layout" below.
 # BASE picks the runtime (a base of bases/, which lists its files; `pisco sources` reads them): windows-x86,
-# windows-x64, xbox-series, linux-x64, ps5 or microvm-x64; default: linux-x64 for an ELF (the lifter says so too: OS=linux), ps5 for a
-# PS5 executable (OS=ps5), microvm-x64 for a machine's image such as a kernel (OS=microvm),
+# windows-x64, xbox-series, linux-x64, ps5, microvm-x64 or dos; default: linux-x64 for an ELF (the lifter says so too: OS=linux), ps5 for a
+# PS5 executable (OS=ps5), microvm-x64 for a machine's image such as a kernel (OS=microvm), dos for a DOS extender's LE program (OS=dos),
 # windows-x86 for a 32-bit title, windows-x64 for another 64-bit one. A title links
 # only its base's files and every library of the base (LICENSING.md); with RECIPE, the recipe's base and libraries.
 # RECIPE=<recipe.toml>: the app's recipe (CPU features, registry values, builtin DLLs), as `pisco recipe --json` reads it
@@ -25,7 +25,7 @@ GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 [ -f "$out/app.env" ] && . "$out/app.env"
 [ -z "${PROFILE:-}" ] || { echo "build-app.sh: PROFILE is gone; BASE=windows-x86, windows-x64, xbox-series or linux-x64" >&2; exit 2; }
 if [ -n "${RECIPE:-}" ] && [ -z "${BASE:-}" ]; then RT_FILES=$("$PISCO" sources "$(dirname "$RECIPE")")
-else BASE=${BASE:-$([ "$OS" = linux ] && echo linux-x64 || { [ "$OS" = ps5 ] && echo ps5; } || { [ "$OS" = microvm ] && echo microvm-x64; } || { [ "$GUEST_BITS" = 32 ] && echo windows-x86 || echo windows-x64; })}; RT_FILES=$("$PISCO" sources "base/$BASE:1" --all-libraries); fi
+else BASE=${BASE:-$([ "$OS" = linux ] && echo linux-x64 || { [ "$OS" = ps5 ] && echo ps5; } || { [ "$OS" = microvm ] && echo microvm-x64; } || { [ "$OS" = dos ] && echo dos; } || { [ "$GUEST_BITS" = 32 ] && echo windows-x86 || echo windows-x64; })}; RT_FILES=$("$PISCO" sources "base/$BASE:1" --all-libraries); fi
 RT_FILES=$(for f in $RT_FILES; do echo "$root/$f"; done)
 python3 "$root/tools/recipe-gen.py" ${RJ:+"$RJ"} > "$out/recipe.gen.c"
 # the import table: every IMP(dll, name) the runtime defines, and for a 32-bit app the stdcall sizes
@@ -35,6 +35,9 @@ CF="$TARGET -mllvm -wasm-enable-sjlj ${OPT:--O2} -fno-strict-aliasing -I$root/rt
 # a machine's image (rt/microvm-x64): memory through its MMU (rt/cpu.h), jumps between functions as tail calls
 # (and its programs are Linux programs: the x87 at its full precision, as a Linux app's)
 [ "$OS" = microvm ] && CF="$CF -DGUEST_MACHINE=1 -DGUEST_LINUX=1 -mtail-call"
+# a DOS program (rt/dos): its interrupts, ports and segment registers are the runtime's calls (rt/cpu.h GUEST_DOS);
+# its memory starts at 0 (the interrupt table), so an access there is not undefined
+[ "$OS" = dos ] && CF="$CF -DGUEST_DOS=1 -fno-delete-null-pointer-checks"
 # The memory layout. By default the runtime's stack, data and heap come first and the images sit above them
 # (the lifter moves them there). An image that has to load low (a 32-bit app's exe at 0x400000, often with no
 # relocations) gets a gap instead: the runtime's stack below it, the runtime's data and heap above it.
@@ -45,6 +48,9 @@ if [ "$GUEST_BITS" = 32 ] || { [ "$OS" = linux ] && [ $((IMAGE_LOW)) -lt $((0x10
   stack=$(( IMAGE_LOW < 0x800000 ? IMAGE_LOW : 0x800000 )); stack=$(( stack & ~0xFFFF ))
   LAYOUT="--stack-first,-z,stack-size=$stack,--global-base=$(( (IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF ))"
 fi
+# a DOS program owns the first megabyte too (the interrupt table, the BIOS's data, DOS memory, the VGA at 0xA0000):
+# the runtime's stack goes after its data instead of below the image
+if [ "$OS" = dos ]; then LAYOUT="-z,stack-size=8388608,--no-stack-first,--global-base=$(( (IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF ))"; fi
 # PROGRAMS="<elf>...": a machine's programs (its kernel's initramfs), each lifted on its own under its name (lifter
 # --user; they may share addresses), in <out>/prog-<name>/, and listed in programs.gen.c for rt/microvm-x64/run.c
 progs=""; list=""; decl=""
@@ -83,5 +89,5 @@ for f in $RT_FILES; do b=$(echo "${f#$root/rt/}" | tr / _ | sed "s/\.c$//"); X="
 [ ! -f "$out/programs.gen.c" ] || "$W/clang" $CF -c "$out/programs.gen.c" -o "$out/programs.gen.o"
 wait
 "$W/clang" $TARGET -pthread "$out"/app*.c.o $(for d in $progs; do ls "$d"/app*.c.o; done) $([ -f "$out/programs.gen.o" ] && echo "$out/programs.gen.o") "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
-  -Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,$LAYOUT \
+  -Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
   -Wl,--export=__heap_base $SIDE_LINK

@@ -25,7 +25,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
-| `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | ps5 | a presented frame, for SW_DUMP_RAW |
+| `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | dos, ps5 | a presented frame, for SW_DUMP_RAW |
 | `gpu_open` | `void host_gpu_open(u32 ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
 | `input_open` | `void host_input_open(u32 block)` | gdk, ps5 | ---- GameInput: an IGameInput whose methods are runtime functions. The host writes the keyboard's and the gamepad's state into an input block in shared memory (see input_open in the hosts); a reading is a snapshot of it. Slots follow GameInput's v0 interface order. ---- |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
@@ -77,6 +77,8 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_ARGV0` | process | the first argument of the program an execve starts |
 | `SW_AUDIO_WAV` | debug | write what the mixer mixes to this WAV file |
 | `SW_BREAK` | debug | with a lift traced by pc: the registers when the block at this address is entered |
+| `SW_BREAK_DUMP` | debug | with SW_BREAK: memory logged too, <hex address or register>[+/-<hex>],<bytes> |
+| `SW_BREAK_SKIP` | debug | with SW_BREAK: the first this many times the block is entered are not logged |
 | `SW_CALL_STATS` | debug | count every import's calls |
 | `SW_CLOCK` | run | the virtual clock: microseconds a presented frame (a run is then the same every time) |
 | `SW_CMDLINE` | config | the machine: the kernel's command line, from `run.cmdline` |
@@ -87,6 +89,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
 | `SW_DISK` | run | the machine: a virtio disk, a file or `<n>M` of zeros |
+| `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
 | `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's |
@@ -104,6 +107,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_MEMORY` | run | the machine: its memory |
 | `SW_NET` | run | the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine's sockets) |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
+| `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame |
 | `SW_PROGRAMS` | config | the machine: programs in modules of their own to load (the config's `side`, and `<name>.wasm` files beside the module) |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
@@ -114,7 +118,9 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SESSION` | run | a session to play ([sessions.md](sessions.md)): the host turns it into SW_SESSION_STEPS |
 | `SW_SESSION_STEPS` | run | the steps of a session as the runtime's player reads them, separated by `;` |
 | `SW_SHOT_EVERY` | debug | the page saves every nth flip |
+| `SW_SMC` | debug | a DOS app: the code objects compared with what was loaded, to find code the program writes over (rt/dos) |
 | `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |
 | `SW_TRACE` | debug | trace system calls, the machine's events, side modules |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |
 | `SW_TTY` | run | a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`) |
+| `SW_WATCH` | debug | with a lift traced by pc: a guest byte checked as each block is entered; a change is logged with the blocks before it |

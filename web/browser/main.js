@@ -243,10 +243,16 @@ function startWin32Input(addr) {
   addEventListener('mouseup', (e) => { if (locked()) push(3, button[e.button] ?? 0, 0); });
   canvas.addEventListener('wheel', (e) => { if (locked()) { push(4, e.deltaY < 0 ? 120 : -120, 0); e.preventDefault(); } }, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // scripted input (window.swKeys) for a title that reads only this ring (a DOS game, rt/dos/irq.c): the same list, as scan codes
+  playWin32 = (list) => { for (const [ms, code, , down, label] of list) setTimeout(() => {
+    key(code, !!down);
+    if (label && capture) post('/capture/mark', JSON.stringify({ label, time: performance.timeOrigin + performance.now() }));
+  }, ms); };
+  if (scripted && !playKeys) playWin32(scripted);
 }
 // window.swKeys([[ms, code, keyCode, down], ...]): key presses, played once the title reads its input
-let scripted = null, playKeys = null;
-window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); };
+let scripted = null, playKeys = null, playWin32 = null;
+window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); else if (playWin32) playWin32(list); };
 
 // ---- the app's persistent storage (S:\): OPFS, one folder per app ----
 let storeDir = null, storeQueue = Promise.resolve();

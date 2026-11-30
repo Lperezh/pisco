@@ -40,21 +40,54 @@ u64 rt_valloc(u64 size, u64 align) {
 void rt_vfree(u64 a) { free((void *)(uptr)a); }   // (a host address: the same as GP(a) where guest addresses are)
 
 // ---- lifted functions: an indirect call or jump finds its target by address ----
-void rt_dispatch(Cpu *c, u64 t) {
+int rt_fn_index(u64 t) {
   unsigned lo = 0, hi = fn_count;
   while (lo < hi) { unsigned m = (lo + hi) / 2; if (fn_addrs[m] < t) lo = m + 1; else hi = m; }
-  if (lo < fn_count && fn_addrs[lo] == t) { fn_ptrs[lo](c); return; }
+  return lo < fn_count && fn_addrs[lo] == t ? (int)lo : -1;
+}
+void rt_dispatch(Cpu *c, u64 t) {
+  int i = rt_fn_index(t);
+  if (i >= 0) { fn_ptrs[i](c); return; }
+#ifdef GUEST_DOS
+  if (dos_call_copy(c, t)) return;
+#endif
+#if GUEST_BITS == 32 && defined(__wasm__)
+  // what is there (code the program made or loaded, or a pointer gone wrong) and the registers, to tell which
+  if (t + 16 <= __builtin_wasm_memory_size(0) * 65536ull) {
+    const u8 *b = (const u8 *)(uptr)t;
+    rt_log("at 0x%llx: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x; eax %x ebx %x ecx %x edx %x esi %x edi %x ebp %x esp %x", t,
+           b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15],
+           (u32)R[RAX], (u32)R[RBX], (u32)R[RCX], (u32)R[RDX], (u32)R[RSI], (u32)R[RDI], (u32)R[RBP], (u32)R[RSP]);
+  }
+#endif
   rt_fatal("indirect call or jump to 0x%llx, which is no lifted function (return address 0x%llx)", t, (u64)MP(R[RSP]));
 }
 
 volatile u32 rt_last_pc;
 // --trace-pc: the last 256 blocks entered, and SW_BREAK=<hex address>: when that block is entered, the registers,
-// the top of the stack and the blocks before it are logged (the run goes on)
-static u32 pc_ring[256], pc_at; static s64 break_at = -2;
+// the top of the stack and the blocks before it are logged (the run goes on); SW_BREAK_SKIP=<n>: from its n+1th time
+volatile u32 rt_pc_ring[257];   // (the host reads it after a trap: [256] is where the next one goes)
+#define pc_ring rt_pc_ring
+#define pc_at rt_pc_ring[256]
+static s64 break_at = -2;
 void rt_pc(Cpu *c, u32 pc) {
   rt_last_pc = pc; pc_ring[pc_at++ & 255] = pc;
+  // SW_WATCH=<hex address>: a guest byte checked as each block is entered; a change is logged with the blocks before it
+  static s64 watch = -2; static int watched = -1, watch_said;
+  if (watch == -2) { const char *e = getenv("SW_WATCH"); watch = e && *e ? (s64)strtoull(e, 0, 16) : -1; }
+  if (watch >= 0 && watch_said < 20) {
+    int now = M8((u64)watch);
+    if (watched >= 0 && now != watched) {
+      char b[400]; int n = 0; watch_said++;
+      for (int i = 24; i >= 1; i--) n += snprintf(b + n, sizeof b - n, " %x", pc_ring[(pc_at - 1 - i) & 255]);
+      rt_log("watch 0x%llx: 0x%02x -> 0x%02x entering 0x%x, after%s", (unsigned long long)watch, watched, now, pc, b);
+    }
+    watched = now;
+  }
   if (break_at == -2) { const char *e = getenv("SW_BREAK"); break_at = e ? (s64)strtoull(e, 0, 16) : -1; }
   if ((s64)pc != break_at) return;
+  static s64 skip = -1; if (skip < 0) { const char *e = getenv("SW_BREAK_SKIP"); skip = e ? strtoll(e, 0, 10) : 0; }   // (the first N times: not logged)
+  if (skip > 0) { skip--; return; }
   rt_log("break at 0x%x: eax %08x ecx %08x edx %08x ebx %08x esp %08x ebp %08x esi %08x edi %08x", pc, (u32)R[0], (u32)R[1], (u32)R[2], (u32)R[3], (u32)R[4], (u32)R[5], (u32)R[6], (u32)R[7]);
   char line[200]; int n = 0;
   for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[4] + 4 * i));
@@ -62,6 +95,17 @@ void rt_pc(Cpu *c, u32 pc) {
   if (R[5] >= 0x1000) { n = 0; for (int i = 0; i < 8; i++) n += snprintf(line + n, sizeof line - n, " %08x", M32(R[5] + 4 * i)); rt_log("  [ebp]:%s", line); }
   n = 0; for (int i = 32; i >= 1; i--) n += snprintf(line + n, sizeof line - n, " %x", pc_ring[(pc_at - 1 - i) & 255]);
   rt_log("  blocks before:%s", line);
+  // SW_BREAK_DUMP=<hex address or register name>[+<hex offset>],<bytes>: memory there too
+  const char *d = getenv("SW_BREAK_DUMP");
+  if (d) {
+    static const char *names[8] = {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"};
+    u32 a = 0; const char *q = d; int r = -1;
+    for (int i = 0; i < 8; i++) if (!strncmp(d, names[i], 3)) r = i;
+    if (r >= 0) { a = (u32)R[r]; q = d + 3; if (*q == '+') a += (u32)strtoul(q + 1, (char **)&q, 16); else if (*q == '-') a -= (u32)strtoul(q + 1, (char **)&q, 16); }
+    else a = (u32)strtoul(d, (char **)&q, 16);
+    u32 len = *q == ',' ? (u32)strtoul(q + 1, 0, 10) : 64;
+    for (u32 o = 0; o < len; o += 16) { n = snprintf(line, sizeof line, "  %08x:", a + o); for (u32 k = 0; k < 16 && o + k < len; k++) n += snprintf(line + n, sizeof line - n, " %02x", M8(a + o + k)); rt_log("%s", line); }
+  }
 }
 
 // ---- the virtual CPU: what CPUID reports decides which code paths an app takes ----

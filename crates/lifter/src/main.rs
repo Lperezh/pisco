@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 mod avx;
+mod dos;
 mod ps5;
 
 /// Guest addresses handed out for imports (the IAT slots hold these).
@@ -55,12 +56,19 @@ struct Image {
     machine: bool,
     /// a PS5 app: the value each relocation (`relocs`, in the same order) makes, at the image's base
     reloc_values: Vec<u64>,
+    /// a DOS app (dos.rs): an LE program a DOS extender ran; its fixups (address, value, width) and its first stack
+    dos: bool,
+    dos_fixups: Vec<(u64, u64, u8)>,
+    dos_stack: u64,
 }
 
 impl Image {
     fn load(data: &[u8], machine: bool) -> Result<Image, String> {
         if ps5::is_ps5(data) {
             return Image::from_ps5_elf(data);
+        }
+        if dos::is_le(data) {
+            return Image::from_le(data);
         }
         if data.starts_with(b"\x7fELF") {
             return Image::from_elf(data, machine);
@@ -116,7 +124,7 @@ impl Image {
         let size = u64::from(object::read::pe::ImageOptionalHeader::size_of_image(opt));
         let characteristics = pe.nt_headers().file_header().characteristics.get(LE);
         let mut img = Image { bits, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs, raw, orig_base: base, dirs, stack_reserve,
-            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, machine: false, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new() };
+            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, machine: false, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         if let Some(Some(table)) = pe.export_table().ok() {
             if let Ok(list) = table.exports() {
                 for e in list {
@@ -191,7 +199,7 @@ impl Image {
         let base = sections.iter().map(|s| s.0).min().ok_or("no loadable segment")? & !0xFFF;
         let size = ((sections.iter().map(|s| s.0 + s.2).max().unwrap() + 0xFFF) & !0xFFF) - base;
         let mut img = Image { bits: 64, base, entry: h.e_entry(en), sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
-            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, machine, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new() };
+            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, machine, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         // symbols: functions, and the labels of hand-written assembly (no type)
         for sym in file.symbols() {
             let a = sym.address();
@@ -368,9 +376,14 @@ fn musttail_indirect() -> bool {
     static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *M.get_or_init(|| std::env::var("LIFTER_MUSTTAIL").map(|v| v == "2").unwrap_or(false))
 }
-fn tail_jump(t: u64) -> String {
+fn tail_jump(t: u64, dos: bool) -> String {
     static MUSTTAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *MUSTTAIL.get_or_init(|| std::env::var_os("LIFTER_MUSTTAIL").is_some()) { format!("__attribute__((musttail)) return f_{t:x}(c);") } else { format!("f_{t:x}(c);return;") }
+    let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
+    if *MUSTTAIL.get_or_init(|| std::env::var_os("LIFTER_MUSTTAIL").is_some()) {
+        format!("{save_flags}__attribute__((musttail)) return f_{t:x}(c);")
+    } else {
+        format!("{save_flags}f_{t:x}(c);return;")
+    }
 }
 /// A near branch or call with its target in the instruction (far ones exist in 32-bit code).
 fn is_near(i: &Instruction) -> bool {
@@ -1159,6 +1172,8 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         f.leaders.insert(next); f.rets.insert(next);
                         if ins.mnemonic() == Mnemonic::Int3 { f.leaders.insert(ip + 5); f.rets.insert(ip + 5); }
                     }
+                    // a DOS app: `int n` calls DOS, the BIOS or the extender (rt/dos/), which return to the next instruction
+                    FlowControl::Interrupt if img.dos && ins.mnemonic() == Mnemonic::Int => { f.leaders.insert(next); }
                     _ => break, // ret, int3, ud2, ...
                 }
                 // a machine's task switch (__switch_to_asm's load of the next task's stack): a new task starts after it
@@ -1222,6 +1237,46 @@ struct Emit<'a> {
     pointer_jumps: BTreeSet<u64>,
 }
 
+thread_local! {
+    /// A DOS app (dos.rs): segment registers can hold selectors whose base is not 0 (the PSP's, the environment's, one
+    /// for real-mode memory). ES, FS and GS overrides add their base; DS's is added in the functions that load DS
+    /// (DOS_DS), the only ones where it can be anything but the flat data selector.
+    static DOS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static DOS_DS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A DOS app's self-modifying code (dos.rs `patched`): the instruction being lifted has a displacement or an
+    /// immediate the program writes over, (address, size) of each or 0; they are read from memory where it runs
+    static PATCH: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+}
+/// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
+fn patched_field(a: u64, size: u64, bits: usize) -> String {
+    // (+dos_code_delta: where a copy of the routine runs, the copy's own field: rt/dos/irq.c, code a program copies)
+    // (an HMI driver's: +dos_blob_delta, where the program loaded it: rt/dos/blob.c)
+    let d = if dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| a >= *h && a < h + n) { "dos_blob_delta" } else { "dos_code_delta" };
+    let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x} + {d}))"), 2 => format!("(s16)M16((u32)(0x{a:x} + {d}))"), _ => format!("(s32)M32((u32)(0x{a:x} + {d}))") };
+    format!("(u{bits})(s{w})({load})", w = bits.max(8 * size as usize))
+}
+/// A DOS app's call: when the callee returned somewhere else, with this call's frame gone from the stack (a "call"
+/// that is a jump out of a loop, its return address and the loop's pushes discarded: Daggerfall's 0x22a949), this
+/// function is done too (its own return already happened in the guest): it returns, and its caller checks the same
+fn dos_unwound(call: String, next: u64) -> String {
+    if !DOS.with(|d| d.get()) { return call; }
+    format!("{{u32 s_=(u32)R[RSP];{call}if(__builtin_expect(dos_rt!=0x{next:x}u&&(u32)R[RSP]>s_,0))return;}}")
+}
+/// A DOS app: the base a memory operand's segment adds (empty: none)
+fn dos_seg(i: &Instruction) -> &'static str {
+    if !DOS.with(|d| d.get()) { return ""; }
+    match i.segment_prefix() {
+        Register::ES => "c->sb[0]",
+        Register::FS => "c->fs_base",
+        Register::GS => "c->gs_base",
+        Register::CS | Register::SS => "",
+        Register::DS => if DOS_DS.with(|d| d.get()) { "c->sb[3]" } else { "" },
+        _ => {
+            let b = i.memory_base();
+            if matches!(b, Register::ESP | Register::EBP | Register::SP | Register::BP) || !DOS_DS.with(|d| d.get()) { "" } else { "c->sb[3]" }
+        }
+    }
+}
 /// An instruction of 32-bit code (the decoder's mode is kept in each instruction).
 fn is32(i: &Instruction) -> bool {
     i.code_size() == CodeSize::Code32
@@ -1258,11 +1313,12 @@ fn wreg(r: Register, v: &str) -> String {
 fn ea32(i: &Instruction) -> String {
     let (b, x, d) = (i.memory_base(), i.memory_index(), i.memory_displacement64());
     let a16 = b.size() == 2 || x.size() == 2; // 16-bit addressing (prefix 67h): the sum wraps at 64 KiB
-    let seg = match i.segment_prefix() {
+    // (a DOS app's LEA: an offset, no segment's base, whatever DS-based code adds to its memory operands)
+    let seg = if DOS.with(|d| d.get()) { if i.mnemonic() == Mnemonic::Lea { "" } else { dos_seg(i) } } else { match i.segment_prefix() {
         Register::FS => "c->fs_base",
         Register::GS => "c->gs_base",
         _ => "",
-    };
+    } };
     let mut s = String::new();
     if b != Register::None {
         write!(s, "R[{}]", gpr(b)).unwrap();
@@ -1270,11 +1326,14 @@ fn ea32(i: &Instruction) -> String {
     if x != Register::None {
         write!(s, "{}R[{}]*{}", if s.is_empty() { "" } else { "+" }, gpr(x), i.memory_index_scale()).unwrap();
     }
-    if s.is_empty() && seg.is_empty() {
+    if s.is_empty() && seg.is_empty() && PATCH.with(|p| p.get())[0] == 0 {
         return format!("(0x{d:x}ull)");
     }
     let off = if a16 { i64::from(d as u16 as i16) } else { i64::from(d as u32 as i32) };
-    if off != 0 || s.is_empty() {
+    let [pd, pds, ..] = PATCH.with(|p| p.get());
+    if pd != 0 {
+        write!(s, "{}{}", if s.is_empty() { "" } else { "+" }, patched_field(pd, pds, 32)).unwrap();
+    } else if off != 0 || s.is_empty() {
         write!(s, "{}0x{:x}", if off < 0 { "-" } else if s.is_empty() { "" } else { "+" }, off.unsigned_abs()).unwrap();
     }
     if a16 {
@@ -1326,7 +1385,10 @@ fn rd(i: &Instruction, n: u32) -> String {
     match i.op_kind(n) {
         OpKind::Register => rreg(i.op_register(n)),
         OpKind::Memory => format!("M{}({})", opsize(i, n) * 8, ea(i)),
-        _ => format!("(u{})0x{:x}ull", opsize(i, 0) * 8, i.immediate(n)),
+        _ => {
+            let [_, _, pi, pis] = PATCH.with(|p| p.get());
+            if pi != 0 { let b = opsize(i, 0) * 8; format!("(u{b})({})", patched_field(pi, pis, b)) } else { format!("(u{})0x{:x}ull", opsize(i, 0) * 8, i.immediate(n)) }
+        }
     }
 }
 fn wr(i: &Instruction, n: u32, v: &str) -> String {
@@ -1453,6 +1515,11 @@ impl Emit<'_> {
         }
         if is32(i) {
             if let Some(s) = self.insn32(i, f, entries, entry) {
+                // a DOS program's call: the flags are the callee's (its `ret` left them in c->eflags)
+                // (and the callee's start with the caller's)
+                if self.img.dos && m == M::Call && (s.contains("rt_call(") || s.contains("dos_call_far(") || s.contains(");f_")) {
+                    return if s.ends_with("return;") { format!("c->eflags=eflags_get(c,&f);{s}") } else { format!("c->eflags=eflags_get(c,&f);{s}eflags_set(c,&f,c->eflags);") };
+                }
                 return s;
             }
         }
@@ -1480,7 +1547,7 @@ impl Emit<'_> {
             if f.insns.contains_key(&t) && f.leaders.contains(&t) && (t == entry || !cut.contains(&t)) {
                 format!("goto L_{t:x};")
             } else if entries.contains(&t) {
-                tail_jump(t)
+                tail_jump(t, false)
             } else {
                 format!("rt_call(c,0x{t:x}ull);return;") // no lifted code there: the runtime reports it if reached
             }
@@ -1618,7 +1685,7 @@ impl Emit<'_> {
                 wr(i, 0, &format!("{op}{bits}(&f,{},{n})", rd(i, 0)))
             }
             M::Imul if i.op_count() >= 2 => {
-                let (a, b) = if i.op_count() == 3 { (rd(i, 1), format!("(u{bits})0x{:x}ull", i.immediate(2))) } else { (rd(i, 0), rd(i, 1)) };
+                let (a, b) = if i.op_count() == 3 { (rd(i, 1), rd(i, 2)) } else { (rd(i, 0), rd(i, 1)) };
                 wr(i, 0, &format!("imul{bits}(&f,{a},{b})"))
             }
             M::Mul if bits == 64 => format!("mul64x(c,&f,{});", rd(i, 0)),
@@ -1661,7 +1728,7 @@ impl Emit<'_> {
                         if f.insns.contains_key(t) && f.leaders.contains(t) {
                             write!(s, "case 0x{t:x}ull:goto L_{t:x};").unwrap();
                         } else if entries.contains(t) {
-                            write!(s, "case 0x{t:x}ull:{}", tail_jump(*t)).unwrap();
+                            write!(s, "case 0x{t:x}ull:{}", tail_jump(*t, false)).unwrap();
                         } // else: no instruction starts there, the table was read too far; the runtime reports it if taken
                     }
                     s.push('}');
@@ -1847,6 +1914,11 @@ impl Emit<'_> {
         use Mnemonic as M;
         let m = i.mnemonic();
         let (ip, next) = (i.ip(), i.next_ip());
+        if self.img.dos {
+            if let Some(s) = dos::insn(i) {
+                return Some(s);
+            }
+        }
         // segment registers in a flat address space: saving and restoring DS, ES and SS around a routine (Miles' mixer
         // does) moves the stack and nothing else; a pushed selector is the one Windows gives them (0x23). FS and GS
         // are left to the general case below, as are moves into segment registers.
@@ -1861,13 +1933,15 @@ impl Emit<'_> {
         }
         let bits = if i.op_count() > 0 && matches!(i.op_kind(0), OpKind::Register | OpKind::Memory) { opsize(i, 0) * 8 } else { 32 };
         let cut = self.cut;
+        let dos = self.img.dos;
         let goto = |t: u64| -> String {
             if f.insns.contains_key(&t) && f.leaders.contains(&t) && (t == entry || !cut.contains(&t)) {
                 format!("goto L_{t:x};")
             } else if entries.contains(&t) {
-                tail_jump(t)
+                tail_jump(t, dos)
             } else {
-                format!("rt_call(c,0x{t:x}u);return;") // no lifted code there: the runtime reports it if reached
+                let save_flags = if dos { "c->eflags=eflags_get(c,&f);" } else { "" };
+                format!("{save_flags}rt_call(c,0x{t:x}u);return;") // no lifted code there: the runtime reports it if reached
             }
         };
         let slot = i.stack_pointer_increment().unsigned_abs() as usize; // bytes pushed or popped
@@ -1876,7 +1950,7 @@ impl Emit<'_> {
             M::Endbr32 | M::Fnop => String::new(),
             // ---- the stack: 4-byte slots (2-byte ones with an operand-size prefix) ----
             M::Push if slot == 4 || slot == 2 => {
-                let v = if is_imm(i.op_kind(0)) { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
+                let v = if is_imm(i.op_kind(0)) && PATCH.with(|p| p.get())[2] == 0 { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
                 format!("{{u{b} t={v};PUSH{b}(t);}}", b = slot * 8)
             }
             M::Pop if slot == 4 || slot == 2 => format!("{{u{b} t=POP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
@@ -1885,12 +1959,15 @@ impl Emit<'_> {
                 if t == next {
                     format!("PUSH32(0x{next:x}u);") // `call $+5`: only pushes its return address
                 } else if entries.contains(&t) {
-                    format!("PUSH32(0x{next:x}u);f_{t:x}(c);")
+                    dos_unwound(format!("PUSH32(0x{next:x}u);f_{t:x}(c);"), next)
                 } else {
-                    format!("PUSH32(0x{next:x}u);rt_call(c,0x{t:x}u);")
+                    dos_unwound(format!("PUSH32(0x{next:x}u);rt_call(c,0x{t:x}u);"), next)
                 }
             }
-            M::Call => format!("{{u32 t={};PUSH32(0x{next:x}u);rt_call(c,t);}}", rd(i, 0)),
+            M::Call => dos_unwound(format!("{{u32 t={};PUSH32(0x{next:x}u);rt_call(c,t);}}", rd(i, 0)), next),
+            // a DOS program's: the flags go back to the caller (DOS extender helpers and hand-written routines
+            // return a result in CF), and a return to an `int n; ret` stub runs it (Watcom's int386x pushes one)
+            M::Ret if DOS.with(|d| d.get()) => format!("{{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+{});c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}", 4 + if i.op_count() == 1 { i.immediate(0) } else { 0 }),
             M::Ret => format!("R[RSP]=(u32)(R[RSP]+{});return;", 4 + if i.op_count() == 1 { i.immediate(0) } else { 0 }),
             M::Jmp if is_near(i) => goto(i.near_branch_target()),
             M::Jmp => {
@@ -2080,6 +2157,12 @@ impl Emit<'_> {
             write!(w, "goto L_{entry:x};\n").unwrap();
             w
         };
+        if self.img.dos {
+            // a DOS program's function starts with its caller's flags (`call __doserror` right after `int 21h`
+            // reads CF): see the calls and returns below
+            let first = s.find("Flags f={0};").expect("a function's flags");
+            s.replace_range(first..first + "Flags f={0};".len(), "Flags f;eflags_set(c,&f,c->eflags);");
+        }
         if self.img.machine {
             // the locals the memory macros of a machine's image use (rt/cpu.h): the address of the instruction that
             // runs, and the TLB of the code's privilege: the kernel's above the canonical hole, the user's below it
@@ -2088,17 +2171,61 @@ impl Emit<'_> {
             // a task that ends (Linux's do_task_dead): its host stack and C stack can go once it has switched away
             if self.img.named.get("do_task_dead").is_some_and(|v| v.0 == entry) { s = s.replacen(&format!("goto L_{entry:x};\n"), &format!("rt_task_dying(c);goto L_{entry:x};\n"), 1); }
         }
+        if self.img.dos {
+            let loads_ds = f.insns.values().any(|i| matches!(i.mnemonic(), Mnemonic::Lds) || (matches!(i.mnemonic(), Mnemonic::Mov | Mnemonic::Pop) && i.op_count() > 0 && i.op_kind(0) == OpKind::Register && i.op0_register() == Register::DS));
+            // (an HMI driver's code reads its data through DS, whose base is where the program loaded it)
+            let in_blob = dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| entry >= *h && entry < h + n);
+            DOS_DS.with(|d| d.set(loads_ds || in_blob));
+        }
+        // instructions that overlap (a jump into the middle of another, Watcom's `test ax, imm` that hides a `mov` in its
+        // immediate): the one before falls through to an instruction further on, which then needs a label
+        let mut joins: BTreeSet<u64> = BTreeSet::new();
+        { let mut prev = 0; for (&ip, i) in &f.insns { if prev != 0 && prev != ip && f.insns.contains_key(&prev) { joins.insert(prev); } prev = i.next_ip(); } }
         let mut prev_next = 0;
         for (&ip, i) in &f.insns {
             // a gap in the decoded code: the block before it must not run into this one
             if prev_next != 0 && prev_next != ip {
-                writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap();
+                if joins.contains(&prev_next) { writeln!(s, "goto L_{prev_next:x};").unwrap(); } else { writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap(); }
             }
-            if f.leaders.contains(&ip) {
+            if f.leaders.contains(&ip) || joins.contains(&ip) {
                 writeln!(s, "L_{ip:x}:;").unwrap();
                 if self.trace_pc { writeln!(s, "rt_pc(c,0x{ip:x}u);").unwrap(); }
             }
+            // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory
+            let mut patch = [0u64; 4];
+            if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
+                if let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) {
+                    let mut dec = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
+                    let ins = dec.decode();
+                    let co = dec.get_constant_offsets(&ins);
+                    let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
+                    if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = ip + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
+                    if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = ip + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
+                    if patch == [0; 4] { eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
+                }
+            }
+            PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
+            PATCH.with(|p| p.set([0; 4]));
+            // (a return the program may have written over this instruction: dos.rs)
+            if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
+                body = format!("if(M8((u32)(0x{ip:x} + dos_code_delta))==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
+            }
+            // a DOS program's divide error goes to its exception handler (Daggerfall's skips the instruction with EAX
+            // and EDX 0: its faction simulation divides by zero)
+            if self.img.dos && matches!(i.mnemonic(), Mnemonic::Div | Mnemonic::Idiv) {
+                let trap = format!("if(!d)rt_trap(0x{:x});", i.ip());
+                if let Some(k) = body.find(&trap) {
+                    body.replace_range(k..k + trap.len(), &format!("if(!d){{dos_divide_error(c,0x{:x}u,0x{:x}u);}}else{{", i.ip(), i.next_ip()));
+                    body.insert(body.len() - 1, '}');
+                }
+            }
+            // a DOS app: its interrupts (the timer, the keyboard) are taken on each jump back (rt/dos/irq.c), where a
+            // loop waiting for a tick the handler counts goes round
+            if self.img.dos && matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= ip {
+                let t = i.near_branch_target();
+                body = body.replace(&format!("goto L_{t:x};"), &format!("{{DOS_POLL();goto L_{t:x};}}"));
+            }
             if self.img.machine && !body.is_empty() {
                 // the instruction's address, for the fault it may raise; its stores as calls (MW64...); an
                 // interrupt is taken at the function's start and at each jump back (rt_poll)
@@ -2120,7 +2247,7 @@ impl Emit<'_> {
             // fallthrough into code this function does not hold (another function's entry)
             if prev_next != 0 && !f.insns.contains_key(&prev_next) {
                 if entries.contains(&prev_next) {
-                    writeln!(s, "{}", tail_jump(prev_next)).unwrap();
+                    writeln!(s, "{}", tail_jump(prev_next, self.img.dos)).unwrap();
                 } else {
                     writeln!(s, "rt_trap(0x{prev_next:x}ull);").unwrap(); // runs off decoded code: not reached by real code
                 }
@@ -2475,6 +2602,11 @@ fn plausible(f: &Func) -> bool {
 /// An instruction no compiled Windows program holds: what tables and text look like when read as code.
 fn odd(i: &Instruction) -> bool {
     use Mnemonic as M;
+    // a DOS program does all of those (ports, interrupts, segment registers, far calls): only what data decodes to
+    if DOS.with(|d| d.get()) {
+        return matches!(i.mnemonic(), M::Int1 | M::Into | M::Bound | M::Arpl | M::Aaa | M::Aas | M::Aam | M::Aad | M::Daa | M::Das | M::Salc)
+            || (i.len() == 2 && i.mnemonic() == M::Add && i.op_kind(0) == OpKind::Memory && i.memory_base() == Register::EAX && i.op_kind(1) == OpKind::Register && i.op_register(1) == Register::AL && i.memory_displacement64() == 0);
+    }
     matches!(i.mnemonic(), M::In | M::Out | M::Insb | M::Insw | M::Insd | M::Outsb | M::Outsw | M::Outsd | M::Hlt | M::Cli | M::Sti | M::Iret | M::Iretd | M::Retf | M::Int1 | M::Into
         | M::Bound | M::Arpl | M::Les | M::Lds | M::Aaa | M::Aas | M::Aam | M::Aad | M::Daa | M::Das | M::Salc)
         || i.is_call_far() || i.is_jmp_far() || i.is_call_far_indirect() || i.is_jmp_far_indirect()
@@ -2591,6 +2723,7 @@ fn lift() {
         for (i, (a, ma)) in mods.iter().enumerate() { for (b, mb) in &mods[i + 1..] {
             if ma.base < mb.base + mb.size && mb.base < ma.base + ma.size { panic!("{b} overlaps {a} (one module holds programs at their own addresses)"); } } }
     }
+    if mods[0].1.dos { mods[0].1.add_hmi_drivers(dir); }
     let bits = mods[0].1.bits;
     if let Some((name, m)) = mods.iter().find(|(_, m)| m.bits != bits) {
         panic!("{name}: a {}-bit image in a {bits}-bit app (32- and 64-bit images cannot be lifted together)", m.bits);
@@ -2654,6 +2787,7 @@ fn lift() {
     }
     // one view of every image, for decoding
     let mut img = mods[0].1.clone();
+    DOS.with(|d| d.set(img.dos));
     for (_, m) in mods.iter().skip(1) {
         img.sections.extend(m.sections.iter().cloned());
         img.raw.extend(m.raw.iter().cloned());
@@ -2818,7 +2952,9 @@ fn lift() {
     let mut defs = Vec::new();
     let mut import_slots = Vec::new();
     for (k, (name, m)) in mods.iter().enumerate() {
-        let secs: Vec<String> = m.sections.iter().zip(&m.raw).map(|((va, d, vs), off)| format!("{{0x{va:x}ull,{off},{},{vs}}}", d.len())).collect();
+        // (not the HMI drivers lifted with a DOS program: the program reads them from their own file at run time)
+        let blobs: Vec<u64> = dos::BLOBS.lock().unwrap().iter().map(|b| b.0).collect();
+        let secs: Vec<String> = m.sections.iter().zip(&m.raw).filter(|((va, _, _), _)| !blobs.contains(va)).map(|((va, d, vs), off)| format!("{{0x{va:x}ull,{off},{},{vs}}}", d.len())).collect();
         writeln!(out, "static const ModuleSection secs_{k}[]={{{}}};", if secs.is_empty() { "{0}".into() } else { secs.join(",") }).unwrap();
         writeln!(out, "static const u64 relocs_{k}[]={{{}0}};", m.relocs.iter().map(|r| format!("0x{r:x}ull,")).collect::<String>()).unwrap();
         let dir = |n: usize| m.dirs.get(n).copied().unwrap_or((0, 0));
@@ -2830,7 +2966,7 @@ fn lift() {
         defs.push(format!(
             "{{\"{}\",0x{:x}ull,0x{:x}ull,0x{:x}ull,{},0x{:x}ull,0x{:x}ull,0x{:x}ull,{},0x{:x}ull,0x{:x}ull,{},secs_{k},{},relocs_{k},{},{},{}}}",
             name.replace('\\', "/"), m.base, m.orig_base, m.size, m.is_dll as u32, m.entry, va(9), va(3), dir(3).1, va(0), m.stack_reserve.max(1 << 20),
-            (k >= eager) as u32, m.sections.len(), m.relocs.len(), first_import, m.imports.len()
+            (k >= eager) as u32, secs.len(), m.relocs.len(), first_import, m.imports.len()
         ));
     }
     writeln!(out, "const ModuleDef rt_modules[]={{{}}};const unsigned rt_module_count={};", defs.join(","), mods.len()).unwrap();
@@ -2838,6 +2974,16 @@ fn lift() {
     if img.ps5 {
         // a PS5 app: what its relocations hold once the image is at its base (the file has 0 there: RELA)
         writeln!(out, "const u64 rt_reloc_values[]={{{}0}};", mods.iter().flat_map(|(_, m)| m.reloc_values.iter()).map(|v| format!("0x{v:x}ull,")).collect::<String>()).unwrap();
+    }
+    if img.dos {
+        // a DOS app: what its fixups write (address, value, width; the file has 0 there) and where its stack starts
+        writeln!(out, "const u32 rt_dos_fixups[]={{{}0}};const unsigned rt_dos_fixup_count={};const u32 rt_dos_stack=0x{:x}u;",
+            mods[0].1.dos_fixups.iter().map(|(a, v, w)| format!("0x{a:x},0x{v:x},{w},")).collect::<String>(), mods[0].1.dos_fixups.len(), mods[0].1.dos_stack).unwrap();
+        // the HMI drivers lifted with it: home, size, and the first 64 bytes each (dos.rs BLOBS, rt/dos/blob.c)
+        let blobs = dos::BLOBS.lock().unwrap();
+        writeln!(out, "const u32 rt_dos_blobs[]={{{}0}};const unsigned rt_dos_blob_count={};const unsigned char rt_dos_blob_heads[][64]={{{}{{0}}}};",
+            blobs.iter().map(|(h, n, _)| format!("0x{h:x},0x{n:x},")).collect::<String>(), blobs.len(),
+            blobs.iter().map(|(_, _, b)| format!("{{{}}},", b.iter().take(64).map(|x| format!("{x}")).collect::<Vec<_>>().join(","))).collect::<String>()).unwrap();
     }
     writeln!(out, "const u64 import_slots[]={{{}0}};", import_slots.iter().map(|(s, _, _)| format!("0x{s:x}ull,")).collect::<String>()).unwrap();
     writeln!(out, "const u64 import_targets[]={{{}0}};", import_slots.iter().map(|(_, _, t)| format!("0x{t:x}ull,")).collect::<String>()).unwrap();
@@ -2859,7 +3005,7 @@ fn lift() {
         write(&format!("{stem}_{k}.c"), b);
     }
     // what a build needs to know about the app, for the shell: the guest's width and where its images are
-    write(&format!("{stem}.env"), &format!("GUEST_BITS={bits}\nIMAGE_LOW=0x{image_low:x}\nIMAGE_HIGH=0x{image_high:x}\nFIXED_BASE={}\nOS={}\n", u32::from(mods.iter().any(|(_, m)| m.fixed)), if img.machine { "microvm" } else if img.elf { "linux" } else if img.ps5 { "ps5" } else { "windows" }));
+    write(&format!("{stem}.env"), &format!("GUEST_BITS={bits}\nIMAGE_LOW=0x{image_low:x}\nIMAGE_HIGH=0x{image_high:x}\nFIXED_BASE={}\nOS={}\n", u32::from(mods.iter().any(|(_, m)| m.fixed)), if img.machine { "microvm" } else if img.elf { "linux" } else if img.ps5 { "ps5" } else if img.dos { "dos" } else { "windows" }));
 
     if let Some(found) = &found32 {
         census32(&img, &mods, found, &funcs, &em, resolved.len());
