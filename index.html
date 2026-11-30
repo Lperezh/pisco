@@ -16,6 +16,20 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Daggerfall, a DOS game, into its first dungeon, with sound and music <span class="d">2026-11-28</span><span class="tag">PR #96</span></h3>
+<p>The Elder Scrolls II: Daggerfall (1996, free on Steam) runs lifted: <code>FALL.EXE</code> is a 32-bit DOS program under the
+CauseWay extender, and pisco lifts it to WebAssembly and runs it on a new DOS runtime, with no emulator. In Node and
+in the page (headless Chrome) it goes through character creation into Privateer's Hold, where the player walks
+and turns in the textured, lit dungeon, as on DOSBox. The game's files stay outside the repository
+(<code>tools/daggerfall-dir.sh</code>). <a href="docs/daggerfall.md">docs/daggerfall.md</a> has the details.</p>
+<ul>
+<li><b>LE programs and a DOS runtime</b> (<code>base/dos</code>): DPMI, the BIOS, int 21h, int 33h, the timer and keyboard interrupts, VGA mode 13h.</li>
+<li><b>Self-modifying code lifted</b>: - fields a program writes into its own instructions are read where they run; - routines cut short by a written <code>ret</code> are checked; - code copied to the heap and run there uses the copy's fields. - placeholders many instructions share (100000) are fields too: the texture-mapping spans.</li>
+<li><b>Odd control flow</b>: overlapping instructions, and "calls" that discard their own return address.</li>
+<li><b>Sound</b>: HMI's drivers, code the game loads at run time, are lifted with it and found by their bytes. A Sound Blaster plays what they send, and an OPL3 (Nuked OPL3, LGPL-2.1-or-later) plays the dungeon's FM music.</li>
+</ul>
+<p>Still missing: saving and loading a game in the page.</p>
+
 <h3>A network for the lifted Linux <span class="d">2026-11-28</span><span class="tag">PR #75</span></h3>
 <p>The lifted Linux reaches the network in Node (<code>SW_NET=1</code>): the <code>microvm-x64</code> machine has virtio's network device, and
 unkernel's user-mode network stack (MIT) terminates its frames on the host. A shell gets a DHCP lease, looks a name up
