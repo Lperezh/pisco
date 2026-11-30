@@ -294,6 +294,94 @@ was 30 % this evening). Still slow, and next for the fork: SHA-NI (`sha256sum` o
 of `head` (3 s for 4 MiB), packed float (`addps`, `mulpd`), compares and conversions (`ucomisd`, `cvtsi2sd`,
 `cvttsd2si`). Then the desktop on an amd64 image (the fork builds Debian for arm64 only).
 
+## 10. The desktop on amd64, box64, and go or no-go (2026-11-30)
+
+**An amd64 desktop in the tab.** Our fork's patches now include a Debian amd64 image: the fork's own Debian recipe
+with amd64 inputs (debuerreotype's 20261123 build, Debian 13.8, its package lists and Contents at that snapshot,
+wland's relay and xwayland-satellite for x86_64), and box64's binfmt registered on aarch64 only. Its build boots
+the image on our x86-64 kernel to run apt in it, which installs 73 packages; with `KW_DEBIAN_EXTRA` it also takes
+X.Org on the framebuffer, xterm, twm and GTK 3's demos (202 more, 411 MB). The fork's own page, with
+`KW_KERNEL` and `KW_DISTROS` pointing at them, boots it in Chrome. There, `Xorg :0` draws on the page's display,
+and twm, xterm and gtk3-demo run on it, all Debian's amd64 builds, nothing lifted or translated:
+
+![gtk3-demo, xterm and twm on X.Org, on Debian amd64 on our fork's x86-64 kernel, in the fork's page in Chrome](../img/x64-fork-desktop-gtk3.png)
+
+A click selects a demo (the list answers, the page's pointer goes through evdev):
+[x64-fork-desktop-gtk3-click.png](../img/x64-fork-desktop-gtk3-click.png). Under Xvfb in Node the same demo:
+[x64-fork-xvfb-gtk3.png](../img/x64-fork-xvfb-gtk3.png).
+
+**Where its time went, and three more patches.** gtk3-demo took 21.6 s to its window, against 4.1 s for upstream's
+arm64 Debian on kwemu (Xvfb, Node, one CPU, the same script). Counting what the reference executor ran (a stats
+kernel; our patch counts `generic` instructions by encoding) found 1.1 billion of 33.6 billion instructions there
+in an apt-and-GTK session, each about 700 ns against about 15 ns for an op of the decoded tier:
+
+- rotates by a constant (364 million), comparisons and arithmetic with a memory operand (`cmp [mem], reg`,
+  `add reg, [mem]`: 152 million), byte comparisons and tests (`cmp byte [mem], imm8`, `test al, al`: 250 million),
+  `mov r8, [mem]`, `mov [mem], imm32`, `cmovcc reg, [mem]`. Patch 2 makes them ops of the decoded tier and the JIT.
+  The byte forms use two new lazy flag kinds whose operands are kept shifted left by 24, so the 32-bit rules give
+  their flags and conditions; only PF and AF read the top byte.
+- `tools/x64/repro/intmem.c` checks every new form against the CPU on edge values: results, the six flags, and
+  all 16 conditions read after them. It found one thing the fork had wrong: a rotate by more than 1 leaves OF as
+  it was on Intel CPUs, where the reference executor cleared it. It is in the fork's suite, which passes in all
+  seven of its modes.
+
+| gtk3-demo, Xvfb, one CPU | Our fork, patch 1 | Patches 1 to 4 | Upstream arm64 on kwemu |
+| --- | --- | --- | --- |
+| First start to its window | 21.6 s | 14.8 s | 4.1 s |
+| Second start | 15.9 s | 11.3 s | 3.1 s |
+| gtk3-widget-factory | 65 s | 40 s | 13 s |
+| xterm | | 2.1 s | |
+| apt-get install of X and GTK 3 (202 packages) | 436 s | 296 s | 97 s |
+
+(Patch 1's column and arm64 install the packages in the session; patches 1 to 4 run on the image built with them.
+Runs on this machine vary by up to 30 %. Patch 3 is the image, patch 4 the build settings it needs.)
+
+**Tried and left out.** A cache of the decoded instructions of `generic` ops (by their bytes, in the CPU's state)
+and a four times larger op arena for x86-64 (GTK's start reset the 448K-op nursery 484 times and decoded 10.9
+million blocks; 98 and 8.6 million with it) gained 8 % between them. Both made the kernel exit in about one run of
+`avx-each` in seven (2 to 6 in 20 runs, against none in 60 without). Even the cache's field left unused in the
+CPU's state, with every instruction decoded as before, did it, so the cause is something sensitive to that state's
+size that we have not found; both wait until it is.
+
+**What is left: the interpreter.** A CPU profile of the page's work in Node (`node --cpu-prof`, the kernel's wasm
+function names) over the GTK starts: about half in the decoded tier's interpreter (`kw_run`), a quarter to a third in
+the reference executor for the `generic` ops that remain (about 40 million, each decoded again every time: `add [mem],
+imm8`, `bzhi`, `and r8, [mem]`, `mul`, `bsf`, 8- and 16-bit shifts, `movbe`, `sete [mem]`), 2 to 8 % in compiled code, 2
+to 3 % revalidating blocks. A start is mostly code that runs once, which stays in the interpreter: compiling earlier (a
+threshold of 8K instructions instead of 128K) made it slower (19 s). The interpreter runs about 80 million instructions
+a second on this work; kwemu's for aarch64 is documented at 250 to 300 million.
+
+**The box64 baseline.** Upstream's arm64 Debian on its aarch64 kernel runs an x86-64 binary through box64 (0.3.4,
+installed by `kw-binfmt` on first use, about 100 s):
+
+| | Our fork (x86-64 kernel) | box64 on arm64 Debian | Native |
+| --- | --- | --- | --- |
+| `fixtures/linux-hello` | as natively | segfault after its first line | |
+| `fixtures/linux-proc` (fork, exec, signals) | as natively | as natively | |
+| `fpscalar.c` (float edge cases and MXCSR) | as natively | differs | |
+| fib(32) | 105 ms | 224 ms | 8 ms |
+| FNV over 64 MB | 1,129 ms | 771 ms | 140 ms |
+| heapsort of 2M | 2,167 ms | 2,199 ms | 407 ms |
+| 4x4 float transform | 1,804 ms | 1,568 ms | 37 ms |
+| 20M random loads | 2,649 ms | 4,054 ms | 178 ms |
+| 40 starts of a static program | 1.26 s | 13.3 s (and they crash) | |
+
+**Go or no-go.** Against section 7's conditions for Phase 0:
+
+| Condition | Result |
+| --- | --- |
+| Passes the fixtures | yes: `tests/run.sh x64` (12 programs) and the fork's suite |
+| gtk3-demo within 10 s on a fresh page | not yet: 14.8 s, 11.3 s on a second start |
+| Within 2 times aarch64 on the benchmark | not everywhere: 2 to 3.2 times (random loads, float) |
+| Spawning 3 times faster than box64 | yes: about 10 times |
+
+**Go**, on our fork as the base. It runs Debian's amd64 packages unchanged, apt and dpkg included, and draws the
+desktop in the page; there is no translation layer, and box64, the alternative, is wrong or crashes on our test
+programs and is 10 times slower to start programs. The gap is speed on code that runs once, and it is ours to
+close in the emulator: the interpreter first (flags computed only when read, as the JIT already does; fewer
+checks per memory access; a cheaper block dispatch), then the remaining `generic` ops. The lifter-as-accelerator
+of section 5 does not address it: start-up is code that runs once.
+
 ## Limits of this page
 
 - Section 8 is our test programs and busybox on one machine; the fork's other numbers are its author's.

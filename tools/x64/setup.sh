@@ -26,6 +26,7 @@ M=${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc
 # (the reductions of what the corpus found, tools/x64/repro; and the AVX checks one by one, tools/x64/avx-each.sh)
 for r in fnv float fpscalar; do "$M" -O2 -static "$here/repro/$r.c" -o "$out/corpus/$r"; done
 "$M" -O1 -mavx2 -mfma -static "$here/repro/ssemem.c" -o "$out/corpus/ssemem"
+"$M" -O2 -static -fno-strict-aliasing "$here/repro/intmem.c" -o "$out/corpus/intmem"
 "$here/avx-each.sh" "$out/corpus/avx-each.c"
 "$M" -O1 -march=znver2 -static -no-pie '-D_andn_u64(a,b)=__andn_u64(a,b)' '-D_andn_u32(a,b)=__andn_u32(a,b)' \
   "$out/corpus/avx-each.c" -o "$out/corpus/avx-each"

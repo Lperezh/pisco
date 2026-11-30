@@ -1,7 +1,8 @@
 From d134b9f1592b91baa087b1367e164655d976d5c4 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?Gabriel=20P=C3=A9rez?= <gabriel@garox.org>
 Date: Sun, 29 Nov 2026 22:51:25 +0000
-Subject: [PATCH] perf(x64): scalar SSE float in the decoded tier and the JIT
+Subject: [PATCH 1/4] perf(x64): scalar SSE float in the decoded tier and the
+ JIT
 
 movss/movsd (loads, stores, register moves) and addss/subss/mulss/divss with
 their sd forms (register operands, VEX too; memory operands, legacy

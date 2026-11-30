@@ -24,6 +24,8 @@ guest '/c/avx-each' > "$G/avx.got"; check "avx (120 checks; SIGILL where an inst
 "$C/float" 1024 8 2>&1 > "$G/float.cpu"; guest '/c/float 1024 8' > "$G/float.got"; check "float (bench.c's transform on 1024 vectors)" "$G/float.got" "$G/float.cpu"
 "$C/fpscalar" > "$G/fpscalar.cpu"; guest '/c/fpscalar' > "$G/fpscalar.got"
 check "fpscalar (scalar SSE float on edge values, results and MXCSR)" "$G/fpscalar.got" "$G/fpscalar.cpu"
+"$C/intmem" > "$G/intmem.cpu"; guest '/c/intmem' > "$G/intmem.got"
+check "intmem (memory operands, byte compares, rotates, immediate stores: results, flags, conditions)" "$G/intmem.got" "$G/intmem.cpu"
 for k in 0 1 2 3 4; do   # (the checksums only: times differ)
   "$C/bench" $k | sed -E 's/  [0-9]+ ms  / /' > "$G/bench$k.cpu"; guest "/c/bench $k" 900 | sed -E 's/  [0-9]+ ms  / /' > "$G/bench$k.got"
   check "bench workload $k ($(sed -E 's/ checksum.*//' "$G/bench$k.cpu"))" "$G/bench$k.got" "$G/bench$k.cpu"

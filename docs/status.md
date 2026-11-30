@@ -351,7 +351,12 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   head fixes both bugs and passes `tests/run.sh x64`. Our patch on it runs scalar SSE float in the decoded tier and
   the JIT, with wasm float arithmetic where it is the x86 result: `bench.c`'s float part takes 1.8 s instead of
   55.6 s (aarch64: 0.6 s). It is checked against the CPU on edge values and passes the fork's own suite.
-- **Next**: SHA-NI, the copy loop and packed float in the fork; a Debian amd64 image and the desktop on it.
+- **Research, the amd64 desktop and go or no-go** (x86-paths.md, section 10): Debian amd64 built by the fork's recipe
+  with our pins, X.Org, twm, xterm and GTK 3's demos on the fork's page in Chrome, nothing lifted. Memory operands, byte
+  compares, rotates and immediate stores in the decoded tier and JIT: gtk3-demo's start 21.6 s to 14.8 s (arm64: 4.1 s).
+  box64 crashes on our test programs and is 10 times slower to start one. Go, on our fork; the gap is the interpreter.
+- **Next**: the interpreter for code that runs once (flags when read, cheaper memory checks and dispatch), the
+  remaining generic ops (`add [mem], imm`, `bzhi`, `mul`), then SHA-NI and packed float.
 
 ## Known limits
 
