@@ -11,4 +11,4 @@ SYSVBV's vertical blank with the shadow registers, XITVBV, SETVBV). A cartridge 
 saying where. [Montezuma's Revenge](../../montezumas-revenge.md) is its first app.
 
 Apps of this platform are not built from recipes yet: `BASE=atari-800xl tools/build-app.sh <cartridge> <out>` builds
-one. The page's keys: the arrows and Space are joystick 0, F2 START, F3 SELECT, F4 OPTION.
+one. The page's keys: the arrows (or W A S D) and Space are joystick 0, F2 START, F3 SELECT, F4 OPTION.

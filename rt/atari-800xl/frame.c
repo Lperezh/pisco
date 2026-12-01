@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The PIA (the joysticks on port A: right, left, down, up in bits 3 to 0, 0 when pushed; port B, the XL's memory
 // switches, read as all on), the frame to the page at each vertical blank (240 lines of 384 hi-res pixels, shown
-// twice as large), the keys read then (the arrows and Space the joystick, F2 START, F3 SELECT, F4 OPTION), and the
-// 800XL's colours: 16 hues of 8 luminances, worked out as NTSC makes them from GTIA's colour clock.
+// twice as large), the keys read then (the arrows or W A S D, and Space, the joystick; F2 START, F3 SELECT, F4 OPTION), and the
+// 800XL's colours.
 #include <math.h>
 #include <time.h>
 #include "rt.h"
@@ -21,14 +21,27 @@ u8 a8_pia_read(u16 a) {
 }
 void a8_pia_write(u16 a, u8 v) { if ((a & 3) == 2) pactl = v; else if ((a & 3) == 3) pbctl = v; }
 
+// atari800's NTSC generator (src/colours_ntsc.c, GPL-2.0-or-later): a hue every 26.8 degrees from the colorburst's,
+// CGIA's luma steps, YIQ to RGB through the TV's gamma to sRGB. Its parameters are fitted to what Montezuma's room
+// shows in the screenshots people know (atarimania.com's): hue +0.125, saturation 1.4, contrast 1.5, brightness -0.1,
+// gamma 2.0, black 16 and white 235 of 255
 static void colours(void) {
+  static const double luma[16] = {0.6941, 0.7091, 0.7241, 0.7401, 0.7560, 0.7741, 0.7931, 0.8121, 0.8260, 0.8470, 0.8700, 0.8930, 0.9160, 0.9420, 0.9690, 1.0000};
+  const double hue = 0.125, sat = 1.4, contrast = 1.5, brightness = -0.1, gamma = 2.0, black = 16 / 255.0, white = 235 / 255.0;
   for (int c = 0; c < 256; c++) {
-    int hue = c >> 4, lum = (c >> 1) & 7;
-    double y = 0.08 + lum / 7.0 * 0.86, s = hue ? 0.20 : 0, a = (hue - 1) * (2 * M_PI / 15) + 2.6;
-    double i = s * cos(a), q = s * sin(a);
-    double r = y + 0.956 * i + 0.621 * q, g = y - 0.272 * i - 0.647 * q, b = y - 1.106 * i + 1.703 * q;
-    #define CL(v) (u32)((v) < 0 ? 0 : (v) > 1 ? 255 : (v) * 255)
-    palette[c] = 0xFF000000u | CL(b) << 16 | CL(g) << 8 | CL(r);
+    int cr = c >> 4, lm = c & 15;
+    double a = 303 * M_PI / 180 + hue * M_PI + (cr - 1) * 26.8 * M_PI / 180, s = cr ? (sat + 1) * 0.175 : 0;
+    double i = cos(a) * s, q = sin(a) * s;
+    double y = (luma[lm] - luma[0]) / (luma[15] - luma[0]) * (contrast * 0.5 + 1) + brightness * 0.5;
+    y = y * (white - black) + black;
+    double rgb[3] = {y + 0.9563 * i + 0.6210 * q, y - 0.2721 * i - 0.6474 * q, y - 1.1070 * i + 1.7046 * q};
+    u32 out = 0xFF000000u;
+    for (int k = 0; k < 3; k++) {
+      double v = rgb[k] >= 0 ? pow(rgb[k], gamma) : rgb[k] / 12.92;            // the TV's gamma: linear light
+      v = v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055;        // to sRGB
+      int b = (int)(v * 255); out |= (u32)(b < 0 ? 0 : b > 255 ? 255 : b) << (8 * k);
+    }
+    palette[c] = out;
   }
 }
 
@@ -36,7 +49,7 @@ static void read_input(void) {
   input_poll();
   const u8 *k = input_keys();
   u8 stick = 0x0F;
-  if (k[0xC8]) stick &= ~1; if (k[0xD0]) stick &= ~2; if (k[0xCB]) stick &= ~4; if (k[0xCD]) stick &= ~8;
+  if (k[0xC8] || k[0x11]) stick &= ~1; if (k[0xD0] || k[0x1F]) stick &= ~2; if (k[0xCB] || k[0x1E]) stick &= ~4; if (k[0xCD] || k[0x20]) stick &= ~8;   // the arrows, or W S A D
   porta = (u8)(0xF0 | stick);
   u8 consol = 7; if (k[0x3C]) consol &= ~1; if (k[0x3D]) consol &= ~2; if (k[0x3E]) consol &= ~4;
   a8_input(stick, k[0x39] != 0, consol);

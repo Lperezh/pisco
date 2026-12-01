@@ -56,7 +56,7 @@ static void source(Cpu *c, float *out, u32 frames, void *ctx) {
       }
       if (level[k]) mix += vol;
     }
-    float v = mix / 60.0f * 0.6f;
+    float v = mix / 60.0f;   // a voice at full volume a quarter of the output, as the 2600's
     out[2 * i] += v; out[2 * i + 1] += v;
   }
 }
