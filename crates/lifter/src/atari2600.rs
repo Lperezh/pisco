@@ -135,7 +135,7 @@ pub fn lift(rom_path: &std::path::Path, out: &std::path::Path) -> Result<(), Str
     // each (unit, window) function in a file of its own (app_<n>.c), compiled in parallel and each with little memory;
     // app.c has the table of them and what the core looks for. Files of an earlier lift that this one does not
     // write are removed (tools/build-app.sh compiles every app*.c)
-    let dir = out.parent().unwrap_or(std::path::Path::new("."));
+    let dir = out.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
     for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         if n.starts_with("app_") && (n.ends_with(".c") || n.ends_with(".c.o")) { let _ = std::fs::remove_file(e.path()); }
@@ -168,7 +168,7 @@ pub fn lift(rom_path: &std::path::Path, out: &std::path::Path) -> Result<(), Str
     writeln!(c, "#include \"modules.h\"\nconst unsigned fn_count=0;const unsigned long long fn_addrs[]={{0}};void(*const fn_ptrs[])(void*)={{0}};").unwrap();
     writeln!(c, "static const ModuleSection secs_0[]={{{{0x1000ull,0,{},{}}}}};", rom.len(), rom.len()).unwrap();
     writeln!(c, "const ModuleDef rt_modules[]={{{{\"{}\",0x1000ull,0x1000ull,{}ull,0,0,0,0,0,0,0,0,secs_0,1,0,0,0,0}}}};const unsigned rt_module_count=1;", name.replace('\\', "\\\\").replace('"', "\\\""), rom.len()).unwrap();
-    c.push_str("const unsigned long long import_base=0,import_slots[]={0},import_targets[]={0};const unsigned import_count=0;const char*const import_names[]={0};\n");
+    c.push_str("const unsigned long long import_base=0,import_slots[]={0},import_targets[]={0};const unsigned import_count=0;\nconst char*const import_names[]={0};\n");
     std::fs::write(out, c).map_err(|e| format!("{}: {e}", out.display()))?;
     std::fs::write(out.with_file_name("app.env"), "OS=atari2600\n").map_err(|e| e.to_string())?;
     eprintln!("{name}: {} bytes, {} units, scheme {}: {} (unit, window) functions in {files} files, {lifted} instructions lifted at every byte, {traps} bytes that do not decode as an instruction the lifter knows (each stops the app if reached)",
