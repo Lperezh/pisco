@@ -6,7 +6,7 @@
 # (-DGUEST_BITS=32), the stdcall argument sizes of its imports (tools/stdcall-sizes.sh, needs llvm-mingw's
 # import libraries), and its own memory layout: see "the memory layout" below.
 # BASE picks the runtime (a base of bases/, which lists its files; `pisco sources` reads them): windows-x86,
-# windows-x64, xbox-series, linux-x64, ps5, microvm-x64 or dos; default: linux-x64 for an ELF (the lifter says so too: OS=linux), ps5 for a
+# windows-x64, xbox-series, linux-x64, ps5, microvm-x64, dos or atari-2600 (an Atari 2600 cartridge: only BASE says so); default: linux-x64 for an ELF (the lifter says so too: OS=linux), ps5 for a
 # PS5 executable (OS=ps5), microvm-x64 for a machine's image such as a kernel (OS=microvm), dos for a DOS extender's LE program (OS=dos),
 # windows-x86 for a 32-bit title, windows-x64 for another 64-bit one. A title links
 # only its base's files and every library of the base (LICENSING.md); with RECIPE, the recipe's base and libraries.
@@ -22,14 +22,16 @@ TARGET="--target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontr
 # DLL_DIR=<folder>: the DLLs the app imports from its system folder (an image's C:\WINDOWS\system32), lifted with it
 PISCO=$root/target/release/pisco; [ -x "$PISCO" ] || { echo "build-app.sh: $PISCO is not built (cargo build --release -p pisco)" >&2; exit 2; }
 RJ=""; if [ -n "${RECIPE:-}" ]; then RJ=$out/recipe.json; "$PISCO" recipe "$RECIPE" --json > "$RJ" || exit 2; fi
-"$root/target/release/lifter" "$exe" "$out/app.c" --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
+# a cartridge has no header to know it by: the base says what it is
+PLATFORM=""; [ "${BASE:-}" = atari-2600 ] && PLATFORM="--platform atari-2600"
+"$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
 GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 [ -f "$out/app.env" ] && . "$out/app.env"
 [ -z "${PROFILE:-}" ] || { echo "build-app.sh: PROFILE is gone; BASE=windows-x86, windows-x64, xbox-series or linux-x64" >&2; exit 2; }
 if [ -n "${RECIPE:-}" ] && [ -z "${BASE:-}" ]; then RT_FILES=$("$PISCO" sources "$(dirname "$RECIPE")")
 else
   # (a case, not $(... || { ...; }): the bash of macOS, 3.2, cannot read braces inside $( ))
-  if [ -z "${BASE:-}" ]; then case $OS in linux) BASE=linux-x64 ;; ps5) BASE=ps5 ;; microvm) BASE=microvm-x64 ;; dos) BASE=dos ;;
+  if [ -z "${BASE:-}" ]; then case $OS in linux) BASE=linux-x64 ;; ps5) BASE=ps5 ;; microvm) BASE=microvm-x64 ;; dos) BASE=dos ;; atari2600) BASE=atari-2600 ;;
     *) if [ "$GUEST_BITS" = 32 ]; then BASE=windows-x86; else BASE=windows-x64; fi ;; esac; fi
   RT_FILES=$("$PISCO" sources "base/$BASE:1" --all-libraries)
 fi
