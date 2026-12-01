@@ -29,9 +29,33 @@ here checks the other machines.
 |---|---|
 | 2600: where it comes from | Farama's `ale-py` (the Arcade Learning Environment, GPL-2.0-only; "Atari roms are packaged within the pip package"): `ale_py/roms/montezuma_revenge.bin` in its wheel, 0.12.1 here |
 | 2600: the ROM | 8,192 bytes, sha256 `69d363a747549817599cace65572700dab9ea33f3a5f91979454fdfbeaa837c0` (md5 `3347a6dd59049b15a38394aa2dafa585`, the one `ale_py/roms/md5.json` lists); its reset vector is 0xFCE5, in the last 1 KB, the window E0 keeps fixed |
-| 800XL: the game and the OS ROM | not found yet: no channel like ALE's is known for them |
+| 800XL: the cartridge | the user's copy: 16,384 bytes, sha256 `4e8218eb3c4be50493e6630a737956806490d1678653c4fce0e00961d7a3170d`; a standard 16 KB cartridge (`$8000-$BFFF`), started and initialised at `$AA06`, flags `$04` |
+| 800XL: the disk | the same game on a disk image (ATR, 92,176 bytes, sha256 `d88b25abab030bbf1c919e30c91b609a7bee412b82d48782af2621847113164a`): not used, the cartridge needs no SIO |
+| 800XL: the OS ROM | not needed (see "The 800XL's census" below) |
 
 The tests look for the 2600's ROM at `MONTEZUMA_2600_ROM` (default `~/games/montezuma_revenge.bin`).
+
+## The 800XL's census
+
+`tools/census-atari8.py` reads the cartridge without running it. From `$AA06` it reaches about 900 instructions
+directly (jump tables are not followed), and:
+
+- **No call into the OS's ROM**: no JSR into `$C000-$FFFF` (no CIO, no SIO, no SETVBV).
+- **The OS's shadow registers**: `SDMCTL`, `SDLSTL`/`SDLSTH` (the display list), `VVBLKD` and `VDSLST` (its vertical
+  blank and display list interrupt routines), `GPRIOR`, `PCOLR0`, `COLOR0`-`COLOR4`, `CHBAS`, `STRIG0`. The game counts
+  on the OS's vertical blank interrupt to copy them into ANTIC and GTIA every frame, read the joystick, and call its
+  routines.
+- **The chips named directly**: ANTIC, GTIA and POKEY. No undocumented opcode, no decimal mode.
+
+So the runtime can do what the OS does for it, in C, as `rt/dos/` is DOS: the reset, the NMI's dispatch (the VBI
+with its shadow copies, the clock and the joystick, then `VVBLKD`; a DLI to `VDSLST`), and nothing of the OS's ROM
+is lifted or needed. If the full census (with the tables followed) finds an OS routine after all, AltirraOS (free) is
+the fallback.
+
+The oracle is not settled. atari800 7.2.1 (Homebrew) will not start without the original OS ROMs: when none are
+configured it downloads them (`pcxf380.zip` from emulators.com, into `~/rom`) and stops if it cannot, even with
+`-xl-rev altirra`. That is not used here. The other ways: Altirra under Wine (AltirraOS built in), or atari800 built
+from source without the download.
 
 ## What the lift needs
 
@@ -119,6 +143,9 @@ Each milestone is one pull request (rule 6). The working branch is `atari`; a mi
 
 ## Progress
 
+- **E0, in part**: the 800XL's cartridge pinned by its sha256 and read by `tools/census-atari8.py`: what it needs of the
+  OS is its vertical blank, which the runtime can imitate (above). Left: the oracle, the census with the tables
+  followed, and the recipe (`recipes/montezumas-revenge-800xl/`, once `base/atari-800xl` exists).
 - **V0, in part**: the 2600's ROM from `ale-py`; Stella, through ALE, is the oracle (`tools/oracle-stella/oracle.py`,
   `tools/setup-toolchain.sh stella`) and says what the census guessed: NTSC, 8 KB, bank switching E0. No recipe yet.
 - **V1, in part**: `crates/lifter/src/atari2600.rs` lifts the cartridge at every byte, once for each window a 1 KB
