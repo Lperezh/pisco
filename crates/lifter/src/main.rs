@@ -9,6 +9,7 @@ use object::{LittleEndian as LE, Object, ObjectSection};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+mod atari2600;
 mod avx;
 mod dos;
 mod ps5;
@@ -2651,10 +2652,17 @@ fn main() {
 fn lift() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        eprintln!("usage: lifter <image.exe> <out.c> [--split N] [--base hex] [--entry hex]... [--builtin name.dll]... [--dll-dir <folder>=<guest folder>]... [--load <file>=<name>]... [--trace-pc] [--machine] [--program <elf>]... [--user <name>]");
+        eprintln!("usage: lifter <image.exe> <out.c> [--split N] [--base hex] [--entry hex]... [--builtin name.dll]... [--dll-dir <folder>=<guest folder>]... [--load <file>=<name>]... [--trace-pc] [--machine] [--program <elf>]... [--user <name>] [--platform atari-2600]");
         std::process::exit(2);
     }
     let exe = std::path::Path::new(&args[1]);
+    // --platform atari-2600: a cartridge, which has no header to know it by (atari2600.rs)
+    if let Some(p) = args.iter().position(|a| a == "--platform").and_then(|i| args.get(i + 1)) {
+        match p.as_str() {
+            "atari-2600" => { if let Err(e) = atari2600::lift(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); } return; }
+            other => { eprintln!("lifter: --platform {other}: only atari-2600 is told this way (the other formats are known by their headers)"); std::process::exit(2); }
+        }
+    }
     let dir = exe.parent().unwrap_or(std::path::Path::new("."));
     let listing: Vec<String> = std::fs::read_dir(dir).map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
     // --builtin name.dll: a DLL the app ships that is not lifted (the runtime answers for it: a recipe's choice)

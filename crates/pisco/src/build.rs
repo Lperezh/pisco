@@ -103,7 +103,9 @@ const TARGET: &[&str] = &["--target=wasm32-wasip1-threads", "-matomics", "-mbulk
 
 pub struct Tools { pub root: PathBuf, pub clang: PathBuf, pub clang_version: String, pub lifter: PathBuf, pub lifter_hash: String }
 pub fn tools(root: &Path) -> R<Tools> {
-    let wasi = std::env::var("WASI_SDK").map(PathBuf::from).unwrap_or_else(|_| home().join("tools/wasi-sdk-34.0-x86_64-linux"));
+    // the wasi-sdk of this machine, as tools/setup-toolchain.sh fetches it (Linux or macOS, x86-64 or arm64)
+    let host = match (std::env::consts::OS, std::env::consts::ARCH) { ("macos", "aarch64") => "arm64-macos", ("macos", _) => "x86_64-macos", (_, "aarch64") => "arm64-linux", _ => "x86_64-linux" };
+    let wasi = std::env::var("WASI_SDK").map(PathBuf::from).unwrap_or_else(|_| home().join(format!("tools/wasi-sdk-34.0-{host}")));
     let clang = wasi.join("bin/clang");
     let v = Command::new(&clang).arg("--version").output().map_err(|e| format!("{}: {e} (tools/setup-toolchain.sh wasi)", clang.display()))?;
     let clang_version = String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or("").to_string();
@@ -488,6 +490,8 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     let mut key = format!("lifter {}\n", t.lifter_hash);
     for (n, p) in &images { key.push_str(&format!("image {n} {}\n", oci::sha256(&io(std::fs::read(p), p)?))); }
     let mut args: Vec<String> = vec!["--split".into(), r.split.to_string()];
+    // a cartridge has no header to know it by: the platform says what it is (crates/lifter/src/atari2600.rs)
+    if r.platform == "atari-2600" { args.extend(["--platform".into(), "atari-2600".into()]); }
     for e in &r.entries { args.extend(["--entry".into(), format!("{e:x}")]); }
     if let Some(u) = user { args.extend(["--user".into(), u.to_string()]); }
     if pic { key.push_str("position-independent\n"); }

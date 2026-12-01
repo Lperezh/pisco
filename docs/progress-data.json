@@ -2707,6 +2707,11 @@
    "label": "DOS flag transfer in Node",
    "value": "2 / 2 (jump and fall-through)",
    "ok": true
+  },
+  {
+   "label": "Montezuma's Revenge (Atari 2600) against Stella",
+   "value": "8 / 8 runs, RAM and picture at every frame",
+   "ok": true
   }
  ]
 }
