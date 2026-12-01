@@ -25,7 +25,7 @@ module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
-| `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | atari-2600, dos, ps5 | a presented frame, for SW_DUMP_RAW |
+| `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | atari-2600, atari-800xl, dos, ps5 | a presented frame, for SW_DUMP_RAW |
 | `gpu_open` | `void host_gpu_open(u32 ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
 | `input_open` | `void host_input_open(u32 block)` | gdk, ps5 | ---- GameInput: an IGameInput whose methods are runtime functions. The host writes the keyboard's and the gamepad's state into an input block in shared memory (see input_open in the hosts); a reading is a snapshot of it. Slots follow GameInput's v0 interface order. ---- |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
