@@ -8,7 +8,7 @@
 //
 // A frame is the lines between two VSYNCs. When VSYNC starts, the frame just drawn goes to the page (210 lines from
 // the first one the game leaves VBLANK on, as ALE crops Stella's), each pixel 4 wide and 2 high, and the joystick
-// and the console's switches are read from the keys: the arrows and Space, F1 select, F2 reset.
+// and the console's switches are read from the keys: the arrows (or W A S D) and Space, F1 select, F2 reset.
 #include <time.h>
 #include "rt.h"
 #include "gpu_ring.h"
@@ -184,10 +184,10 @@ static void read_input(void) {
   input_poll();
   const u8 *k = input_keys();
   u8 joy = 0xFF;
-  if (k[0xCD]) joy &= ~0x80;   // right
-  if (k[0xCB]) joy &= ~0x40;   // left
-  if (k[0xD0]) joy &= ~0x20;   // down
-  if (k[0xC8]) joy &= ~0x10;   // up
+  if (k[0xCD] || k[0x20]) joy &= ~0x80;   // right (or D)
+  if (k[0xCB] || k[0x1E]) joy &= ~0x40;   // left (or A)
+  if (k[0xD0] || k[0x1F]) joy &= ~0x20;   // down (or S)
+  if (k[0xC8] || k[0x11]) joy &= ~0x10;   // up (or W)
   u8 sw = 0x03;
   if (k[0x3C]) sw &= ~0x01;    // F2: reset
   if (k[0x3B]) sw &= ~0x02;    // F1: select

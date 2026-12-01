@@ -32,6 +32,6 @@ exe = 'C:\Atari\montezuma_revenge.bin'
 
 ## Running
 
-The page's keys are the joystick and the console: the arrows, Space for the button, F1 select, F2 reset. A session or
+The page's keys are the joystick and the console: the arrows (or W A S D), Space for the button, F1 select, F2 reset. A session or
 `SW_KEYS` gives the same keys. `SW_TRACE=3` logs the RAM at the end of each VSYNC, where Stella's (ALE's) is read:
 `tools/oracle-stella/oracle.py` compares the two, and `tests/run.sh montezuma2600` does it for Montezuma.
