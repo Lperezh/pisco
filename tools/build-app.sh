@@ -6,7 +6,7 @@
 # (-DGUEST_BITS=32), the stdcall argument sizes of its imports (tools/stdcall-sizes.sh, needs llvm-mingw's
 # import libraries), and its own memory layout: see "the memory layout" below.
 # BASE picks the runtime (a base of bases/, which lists its files; `pisco sources` reads them): windows-x86,
-# windows-x64, xbox-series, linux-x64, ps5, microvm-x64 or dos; default: linux-x64 for an ELF (the lifter says so too: OS=linux), ps5 for a
+# windows-x64, xbox-series, linux-x64, ps5, microvm-x64, dos or atari-2600 (an Atari 2600 cartridge: only BASE says so); default: linux-x64 for an ELF (the lifter says so too: OS=linux), ps5 for a
 # PS5 executable (OS=ps5), microvm-x64 for a machine's image such as a kernel (OS=microvm), dos for a DOS extender's LE program (OS=dos),
 # windows-x86 for a 32-bit title, windows-x64 for another 64-bit one. A title links
 # only its base's files and every library of the base (LICENSING.md); with RECIPE, the recipe's base and libraries.
@@ -14,18 +14,27 @@
 # (pisco is the one reader of recipes); tools/recipe-gen.py takes that.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); exe=$1; out=$2; mkdir -p "$out"
-W=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-x86_64-linux}/bin
-JOBS=${JOBS:-$(nproc)}
+# (the wasi-sdk of this machine: Linux or macOS, x86-64 or arm64, as tools/setup-toolchain.sh fetches it)
+case "$(uname -s)-$(uname -m)" in Darwin-arm64) WASI_HOST=arm64-macos ;; Darwin-*) WASI_HOST=x86_64-macos ;; *-aarch64) WASI_HOST=arm64-linux ;; *) WASI_HOST=x86_64-linux ;; esac
+W=${WASI_SDK:-$HOME/tools/wasi-sdk-34.0-$WASI_HOST}/bin
+JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 TARGET="--target=wasm32-wasip1-threads -matomics -mbulk-memory -msimd128 -mnontrapping-fptoint -msign-ext"
 # DLL_DIR=<folder>: the DLLs the app imports from its system folder (an image's C:\WINDOWS\system32), lifted with it
 PISCO=$root/target/release/pisco; [ -x "$PISCO" ] || { echo "build-app.sh: $PISCO is not built (cargo build --release -p pisco)" >&2; exit 2; }
 RJ=""; if [ -n "${RECIPE:-}" ]; then RJ=$out/recipe.json; "$PISCO" recipe "$RECIPE" --json > "$RJ" || exit 2; fi
-"$root/target/release/lifter" "$exe" "$out/app.c" --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
+# a cartridge has no header to know it by: the base says what it is
+PLATFORM=""; [ "${BASE:-}" = atari-2600 ] && PLATFORM="--platform atari-2600"
+"$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && python3 "$root/tools/recipe-gen.py" --lifter-options "$RJ")
 GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 [ -f "$out/app.env" ] && . "$out/app.env"
 [ -z "${PROFILE:-}" ] || { echo "build-app.sh: PROFILE is gone; BASE=windows-x86, windows-x64, xbox-series or linux-x64" >&2; exit 2; }
 if [ -n "${RECIPE:-}" ] && [ -z "${BASE:-}" ]; then RT_FILES=$("$PISCO" sources "$(dirname "$RECIPE")")
-else BASE=${BASE:-$([ "$OS" = linux ] && echo linux-x64 || { [ "$OS" = ps5 ] && echo ps5; } || { [ "$OS" = microvm ] && echo microvm-x64; } || { [ "$OS" = dos ] && echo dos; } || { [ "$GUEST_BITS" = 32 ] && echo windows-x86 || echo windows-x64; })}; RT_FILES=$("$PISCO" sources "base/$BASE:1" --all-libraries); fi
+else
+  # (a case, not $(... || { ...; }): the bash of macOS, 3.2, cannot read braces inside $( ))
+  if [ -z "${BASE:-}" ]; then case $OS in linux) BASE=linux-x64 ;; ps5) BASE=ps5 ;; microvm) BASE=microvm-x64 ;; dos) BASE=dos ;; atari2600) BASE=atari-2600 ;;
+    *) if [ "$GUEST_BITS" = 32 ]; then BASE=windows-x86; else BASE=windows-x64; fi ;; esac; fi
+  RT_FILES=$("$PISCO" sources "base/$BASE:1" --all-libraries)
+fi
 RT_FILES=$(for f in $RT_FILES; do echo "$root/$f"; done)
 python3 "$root/tools/recipe-gen.py" ${RJ:+"$RJ"} > "$out/recipe.gen.c"
 # the import table: every IMP(dll, name) the runtime defines, and for a 32-bit app the stdcall sizes
@@ -68,7 +77,7 @@ side_exports=""
 for p in ${SIDE_PROGRAMS:-}; do
   n=$(basename "$p" | tr -c 'a-zA-Z0-9_\n' '_' | sed 's/^\([0-9]\)/_\1/'); sd="$out/side-$n"; mkdir -p "$sd"
   "$root/target/release/lifter" "$p" "$sd/app.c" --split "${SPLIT:-8}" --user "$n" > "$sd/lifter.log" 2>&1 || { echo "build-app.sh: the lifter failed on $p ($sd/lifter.log)" >&2; exit 1; }
-  for f in "$sd"/app*.c; do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -fPIC -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
+  for f in "$sd"/app*.c; do [ -s "$f.o" ] && [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -fPIC -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
   "$W/wasm-ld" -shared --experimental-pic --shared-memory --export="${n}_program" --unresolved-symbols=import-dynamic -o "$out/$n.wasm" "$sd"/app*.c.o
   side_exports="$side_exports $(node -e 'const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1])); console.log(WebAssembly.Module.imports(m).filter((i) => (i.module === "env" && i.kind === "function") || i.module === "GOT.mem").map((i) => i.name).join(" "))' "$out/$n.wasm")"
 done
@@ -76,7 +85,8 @@ done
 [ "$OS" = microvm ] && side_exports="$side_exports $(grep -v '^#' "$root/rt/microvm-x64/side-exports.txt")"
 SIDE_LINK=""; [ -z "${side_exports// }" ] || SIDE_LINK="-Wl,--export-table,--growable-table,--export=__stack_pointer$(for x in $(echo $side_exports | tr ' ' '\n' | sort -u); do printf ',--export=%s' "$x"; done)"
 # lifted code: freestanding, no libc
-for f in "$out"/app*.c $(for d in $progs; do ls "$d"/app*.c; done); do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
+# (an object that is empty, its compiler killed before it wrote it, is compiled again)
+for f in "$out"/app*.c $(for d in $progs; do ls "$d"/app*.c; done); do [ -s "$f.o" ] && [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
 # XMA2 / Opus decoding: FFmpeg's decoders when tools/build-ffmpeg-audio.sh has built them (else silent voices)
 FF="$root/out/ffmpeg"; AUDIO_LIBS=""
 if [ -f "$FF/lib/libavcodec.a" ]; then AUDIO_LIBS="$FF/lib/libavcodec.a $FF/lib/libswresample.a $FF/lib/libavutil.a -lm"; fi
@@ -88,6 +98,19 @@ for f in $RT_FILES; do b=$(echo "${f#$root/rt/}" | tr / _ | sed "s/\.c$//"); X="
 "$W/clang" $CF -c "$out/recipe.gen.c" -o "$out/recipe.gen.o"
 [ ! -f "$out/programs.gen.c" ] || "$W/clang" $CF -c "$out/programs.gen.c" -o "$out/programs.gen.o"
 wait
+# a compiler that says it succeeded has been seen to leave its object empty (on macOS, in a folder something else
+# watches): compile those again, one at a time, and never link an empty one
+for o in "$out"/app*.c.o $(for d in $progs; do ls "$d"/app*.c.o; done) "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o"; do
+  [ -s "$o" ] && continue
+  ff=""; case $o in
+    */app*.c.o) src=${o%.o}; ff=-ffreestanding ;;
+    */rt_*.o) b=${o##*/rt_}; b=${b%.o}; src=""; for f in $RT_FILES; do [ "$(echo "${f#$root/rt/}" | tr / _ | sed 's/\.c$//')" = "$b" ] && src=$f; done ;;
+    *) src=${o%.o}.c ;;
+  esac
+  for try in 1 2 3; do "$W/clang" $CF $ff -c "$src" -o "$o" && [ -s "$o" ] && break; done
+  [ -s "$o" ] || { echo "build-app.sh: $o is still empty after compiling it again" >&2; exit 1; }
+  echo "build-app.sh: $o was left empty; compiled again" >&2
+done
 "$W/clang" $TARGET -pthread "$out"/app*.c.o $(for d in $progs; do ls "$d"/app*.c.o; done) $([ -f "$out/programs.gen.o" ] && echo "$out/programs.gen.o") "$out"/rt_*.o "$out/imports.gen.o" "$out/recipe.gen.o" $AUDIO_LIBS -o "$out/app.wasm" -mllvm -wasm-enable-sjlj -lsetjmp \
   -Wl,--import-memory,--shared-memory,--initial-memory=67108864,--max-memory=4294967296,--export=wasi_thread_start,--export=rt_last_pc,--export=rt_pc_ring,$LAYOUT \
   -Wl,--export=__heap_base $SIDE_LINK

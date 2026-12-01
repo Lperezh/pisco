@@ -7,6 +7,22 @@ are installed and published? The contract is [docs/spec/](docs/spec/README.md): 
 it points you to. Change the spec in the same pull request (rule 7); `tests/run.sh spec` checks the lists match the
 code.
 
+Write in the project's plain style: short sentences, what was measured, no marketing.
+
+## Commands
+
+```sh
+tools/setup-toolchain.sh wasi                         # wasi-sdk into ~/tools (also: mingw musl naga)
+cargo build --release -p pisco -p pisco-lifter
+BASE=<base> tools/build-app.sh <exe> out/<app>        # lift + compile -> out/<app>/app.wasm
+SW_CLOCK=16667 node web/run-node.mjs out/<app>/app.wasm <exe> [args]
+node tools/run-chrome.mjs out/<app>/app.wasm <exe>    # headless Chrome, WebGPU
+target/release/pisco build recipes/<app> --input <id>=<path>   # an input by its id in the recipe
+target/release/pisco run out/images/<app>
+tests/run.sh [step ...]                               # default steps need no game files; see the header of tests/run.sh
+tests/run.sh layout spec                              # quick checks for base/spec changes
+```
+
 ## Troubleshooting
 
 - **Hitting a browser performance wall?** Profile first (a Chrome Performance trace of the app's worker): the case
