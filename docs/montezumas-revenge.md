@@ -143,6 +143,11 @@ Each milestone is one pull request (rule 6). The working branch is `atari`; a mi
 
 ## Progress
 
+- **E2, E3, in part**: `rt/atari-800xl/` and `base/atari-800xl:1`, with no OS ROM (`os.c` does the reset, the NMI
+  handler, SYSVBV and XITVBV). Montezuma's cartridge lifted (16 functions, about 15,000 instructions) starts and draws
+  its first room, the HUD and Panama Joe, in Node and in Chrome, with POKEY's sound and the joystick. The colours are
+  NTSC worked out, not measured; DMA's stolen cycles and scrolling are not modelled; no oracle yet to check it against.
+  `BASE=atari-800xl tools/build-app.sh ~/games/montezumas_revenge_800xl.rom out/m800` builds it.
 - **E0, in part**: the 800XL's cartridge pinned by its sha256 and read by `tools/census-atari8.py`: what it needs of the
   OS is its vertical blank, which the runtime can imitate (above). Left: the oracle, the census with the tables
   followed, and the recipe (`recipes/montezumas-revenge-800xl/`, once `base/atari-800xl` exists).
