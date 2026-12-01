@@ -7,7 +7,7 @@
 // the next line; HMOVE moves the objects by their HM registers and blanks the first 8 pixels of the line.
 //
 // A frame is the lines between two VSYNCs. When VSYNC starts, the frame just drawn goes to the page (210 lines from
-// the first one the game leaves VBLANK on, as ALE crops Stella's), each pixel 4 wide and 2 high, and the joystick
+// the 36th after VSYNC ends: the lines ALE crops Stella's frame to, measured), each pixel 4 wide and 2 high, and the joystick
 // and the console's switches are read from the keys: the arrows (or W A S D) and Space, F1 select, F2 reset.
 #include <time.h>
 #include "rt.h"
@@ -16,7 +16,7 @@
 #include "atari-2600/atari.h"
 HOST("frame_dump") void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame);
 
-enum { LINES = 280, OUT_LINES = 210, SCALE_X = 4, SCALE_Y = 2 };
+enum { LINES = 280, OUT_LINES = 210, YSTART = 36, SCALE_X = 4, SCALE_Y = 2 };
 enum { P0, P1, M0, M1, BL };
 
 static u8 nusiz[2], colup[2], colupf, colubk, ctrlpf, refp[2], pf[3], grp[2], grp_old[2], enam[2], enabl, enabl_old;
@@ -28,7 +28,6 @@ static u64 clk;            // colour clocks drawn
 static u32 line;           // the line of the frame being drawn
 static int hmove_line = -1;
 static u8 fb[LINES][160];  // the frame, as palette entries (the colour registers' bits 7-1)
-static u32 first_visible = ~0u, ystart = ~0u;
 static u64 frames;
 static u32 texture;
 
@@ -106,7 +105,6 @@ static void sync(void) {
       int x = (int)h - 68;
       u8 c = (vblank & 2) || ((int)line == hmove_line && x < 8) ? 0 : pixel(x);
       fb[line][x] = c >> 1;
-      if (!(vblank & 2) && first_visible == ~0u) first_visible = line;
     }
     clk++;
   }
@@ -143,7 +141,7 @@ void a26_tia_write(u16 a, u8 v) {
   switch (r) {
   case 0x00:   // VSYNC
     if ((v & 2) && !(vsync & 2)) present();
-    if (!(v & 2) && (vsync & 2)) { if (rt_trace == 3) ram_log(); line = 0; first_visible = ~0u; hmove_line = -1; }
+    if (!(v & 2) && (vsync & 2)) { if (rt_trace == 3) ram_log(); line = 0; hmove_line = -1; }
     vsync = v; break;
   case 0x01: vblank = v; break;
   case 0x02: { u64 c = a26.cyc % 76; if (c) a26.cyc += 76 - c; break; }   // WSYNC
@@ -196,8 +194,7 @@ static void read_input(void) {
 }
 static void present(void) {
   frames++;
-  if (ystart == ~0u && frames > 2 && first_visible != ~0u) ystart = first_visible + OUT_LINES > LINES ? LINES - OUT_LINES : first_visible;
-  u32 y0 = ystart == ~0u ? 0 : ystart;
+  const u32 y0 = YSTART;
   enum { W = 160 * SCALE_X, H = OUT_LINES * SCALE_Y };
   if (!texture) {
     texture = 0x7001;
