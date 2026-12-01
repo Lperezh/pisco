@@ -119,19 +119,18 @@ Each milestone is one pull request (rule 6). The working branch is `atari`; a mi
 
 ## Progress
 
-- **V0, in part**: the 2600's ROM from `ale-py`; ALE (Stella) runs it the same way twice (the RAM at every frame) and
-  says what the census guessed: NTSC, 8 KB, bank switching E0. No `tools/oracle-stella/` and no recipe yet.
+- **V0, in part**: the 2600's ROM from `ale-py`; Stella, through ALE, is the oracle (`tools/oracle-stella/oracle.py`,
+  `tools/setup-toolchain.sh stella`) and says what the census guessed: NTSC, 8 KB, bank switching E0. No recipe yet.
 - **V1, in part**: `crates/lifter/src/atari2600.rs` lifts the cartridge at every byte, once for each window a 1 KB
-  unit can be seen in (25 functions for Montezuma, about 24,000 instructions), counting cycles. An instruction that
+  unit can be seen in (25 functions for Montezuma, a file each, about 24,000 instructions), counting cycles. An instruction that
   ends in the next window reads its operand when it runs. The program counter's top three bits (the game runs at
   0xF000) are kept, so the return addresses it pushes are Stella's. No interrupts yet (the 2600 has none) and no
   `tests/atari.sh`.
-- **V2, in part**: `rt/atari-2600/` and `base/atari-2600:1`: the cartridge's banks (2 KB, 4 KB, F8, E0), the RIOT,
-  the TIA. Started as ALE starts it (RESET pressed from frame 64), the RAM at the end of each VSYNC (`SW_TRACE=3`)
-  is Stella's, all 128 bytes, at every frame: 500 frames with no input, and two random games of 1,500 frames
-  (walking, jumping, ladders, deaths) up to their game over, where ALE stops. Left for V2: a test that does this
-  (`tests/run.sh montezuma2600`, skipped without the ROM), and two bytes that differ for the first 40 frames when a
-  key is held from the first frame.
+- **V2**: `rt/atari-2600/` and `base/atari-2600:1`: the cartridge's banks (2 KB, 4 KB, F8, E0), the RIOT, the TIA.
+  Started as ALE starts it (RESET held for frames 64 to 67), the RAM at the end of each VSYNC (`SW_TRACE=3`) is
+  Stella's, all 128 bytes, at every frame: `tests/run.sh montezuma2600` checks 500 frames with no input and two
+  games played from seeds (walking, jumping, ladders, deaths) to their game over, where ALE stops (1,026 and 778
+  frames). It is skipped without the ROM (`MONTEZUMA_2600_ROM`) or without Stella.
 - **V3, V4, in part**: the TIA's picture (playfield, players, missiles, ball, collisions, HMOVE, Stella's NTSC
   palette) to the page at 640x420, the joystick (arrows, Space; F1 select, F2 reset) and the TIA's two voices into the
   mixer. Played by hand in Chrome on an M1 MacBook: from the first room to the rooms below it, with sound.
