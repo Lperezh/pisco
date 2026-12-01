@@ -91,6 +91,11 @@ static u8 pixel(int x) {
 }
 
 static void present(void);
+// SW_TRACE=3: the RAM at the end of each VSYNC, where ALE's getRAM reads it (a frame's work straddles the VSYNC)
+static void ram_log(void) {
+  char hex[257]; for (int i = 0; i < 128; i++) snprintf(hex + 2 * i, 3, "%02x", a26_ram[i]);
+  rt_log("ram %llu %s", frames, hex);
+}
 // the picture up to the colour clock of the current cycle
 static void sync(void) {
   u64 to = a26.cyc * 3;
@@ -138,7 +143,7 @@ void a26_tia_write(u16 a, u8 v) {
   switch (r) {
   case 0x00:   // VSYNC
     if ((v & 2) && !(vsync & 2)) present();
-    if (!(v & 2) && (vsync & 2)) { line = 0; first_visible = ~0u; hmove_line = -1; }
+    if (!(v & 2) && (vsync & 2)) { if (rt_trace == 3) ram_log(); line = 0; first_visible = ~0u; hmove_line = -1; }
     vsync = v; break;
   case 0x01: vblank = v; break;
   case 0x02: { u64 c = a26.cyc % 76; if (c) a26.cyc += 76 - c; break; }   // WSYNC
@@ -191,10 +196,6 @@ static void read_input(void) {
 }
 static void present(void) {
   frames++;
-  if (rt_trace >= 3) {   // the RAM at each frame, to set against the oracle's (ALE's getRAM)
-    char hex[257]; for (int i = 0; i < 128; i++) snprintf(hex + 2 * i, 3, "%02x", a26_ram[i]);
-    rt_log("ram %llu %s", frames, hex);
-  }
   if (ystart == ~0u && frames > 2 && first_visible != ~0u) ystart = first_visible + OUT_LINES > LINES ? LINES - OUT_LINES : first_visible;
   u32 y0 = ystart == ~0u ? 0 : ystart;
   enum { W = 160 * SCALE_X, H = OUT_LINES * SCALE_Y };

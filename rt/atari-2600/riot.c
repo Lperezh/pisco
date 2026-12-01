@@ -3,7 +3,8 @@
 // high nibble, right, left, down, up from bit 7; 0 when pushed), port B, the console's switches (SWCHB: bit 0 reset,
 // bit 1 select, 0 when pressed; bit 3 colour; bits 6 and 7 the difficulties), and the interval timer. The timer is
 // worked out from the cycle count when it is read: a value written to TIM1T, TIM8T, TIM64T or T1024T goes down by one
-// every 1, 8, 64 or 1024 cycles; past 0 it sets its flag and goes on down from 0xFF once a cycle.
+// every 1, 8, 64 or 1024 cycles; past 0 it sets its flag and goes on down from 0xFF once a cycle, until INTIM is read,
+// which clears the flag and goes back to the interval.
 #include "rt.h"
 #include "atari-2600/atari.h"
 
@@ -29,7 +30,10 @@ u8 a26_riot_read(u16 a) {
     default: return swbcnt;
   }
   if (a & 1) { (void)intim(); u8 f = timer_flag; return f; }
-  return intim();
+  // INTIM: past 0, reading it clears the flag and puts the timer back to its interval, from the value it has reached
+  u8 v = intim();
+  if (timer_flag) { timer_value = v; timer_set = a26.cyc; timer_flag = 0; }
+  return v;
 }
 void a26_riot_write(u16 a, u8 v) {
   if ((a & 0x14) == 0x14) {   // a timer: TIM1T, TIM8T, TIM64T, T1024T
