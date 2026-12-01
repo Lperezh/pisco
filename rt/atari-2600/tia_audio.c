@@ -8,7 +8,7 @@
 #include "mixer.h"
 #include "atari-2600/atari.h"
 
-typedef struct { u8 audc, audf, audv; u8 div, poly4, out, step; u16 poly5, poly9; } Voice;
+typedef struct { u8 audc, audf, audv; u8 div, poly4, out; u16 step, poly5, poly9; } Voice;
 static Voice voice[2] = {{.poly4 = 0xF, .poly5 = 0x1F, .poly9 = 0x1FF}, {.poly4 = 0xF, .poly5 = 0x1F, .poly9 = 0x1FF}};
 static double phase;
 
@@ -27,11 +27,11 @@ static int shift9(Voice *s) { int b = ((s->poly9 >> 0) ^ (s->poly9 >> 4)) & 1; s
 
 // one step of a voice's waveform, each time its divider runs out
 static void wave(Voice *s) {
-  s->step++;
+  if (++s->step == 465) s->step = 0;   // (465: what 3, 15, 31 and 93 all divide, so no pattern breaks where it wraps)
   switch (s->audc) {
   case 0x0: case 0xB: s->out = 1; break;                                  // a level
   case 0x1: s->out = (u8)shift4(s); break;                                // 4-bit noise
-  case 0x2: if (s->step % 15 == 0) s->out = (u8)shift4(s); break;        // 4-bit noise, slower
+  case 0x2: if (s->step % 31 == 0) s->out = (u8)shift4(s); break;        // 4-bit noise, stepped once every 31 (Stella's div 31)
   case 0x3: if (shift5(s)) s->out = (u8)shift4(s); break;                 // 5-bit clocking 4-bit
   case 0x4: case 0x5: s->out ^= 1; break;                                 // pure tone: divider / 2
   case 0x6: case 0xA: if (s->step % 31 == 0 || s->step % 31 == 18) s->out ^= 1; break;   // divider / 31
