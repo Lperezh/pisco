@@ -136,21 +136,10 @@ fn run_all(jobs: Vec<(String, Command)>) -> R<()> {
             s.spawn(|| loop {
                 let job = queue.lock().unwrap().pop();
                 let Some((what, mut cmd)) = job else { break };
-                // the file the job writes (its `-o`): a compiler that says it succeeded has been seen to leave it empty
-                // (on macOS, in a folder something else watches), and an empty object must never be linked: run again
-                let out = cmd.get_args().skip_while(|a| *a != "-o").nth(1).map(|o| cmd.get_current_dir().map(|d| d.join(o)).unwrap_or_else(|| PathBuf::from(o)));
-                let empty = |o: &Option<PathBuf>| o.as_ref().is_some_and(|p| std::fs::metadata(p).map(|m| m.len() == 0).unwrap_or(true));
-                let mut tries = 0;
-                loop {
-                    tries += 1;
-                    match cmd.output() {
-                        Ok(o) if o.status.success() && empty(&out) && tries < 4 => continue,
-                        Ok(o) if o.status.success() && empty(&out) => errors.lock().unwrap().push(format!("{what}: compiled {tries} times, its output still empty")),
-                        Ok(o) if o.status.success() => {}
-                        Ok(o) => errors.lock().unwrap().push(format!("{what}: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n  "))),
-                        Err(e) => errors.lock().unwrap().push(format!("{what}: {e}")),
-                    }
-                    break;
+                match cmd.output() {
+                    Ok(o) if o.status.success() => {}
+                    Ok(o) => errors.lock().unwrap().push(format!("{what}: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n  "))),
+                    Err(e) => errors.lock().unwrap().push(format!("{what}: {e}")),
                 }
             });
         }
@@ -501,8 +490,6 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     let mut key = format!("lifter {}\n", t.lifter_hash);
     for (n, p) in &images { key.push_str(&format!("image {n} {}\n", oci::sha256(&io(std::fs::read(p), p)?))); }
     let mut args: Vec<String> = vec!["--split".into(), r.split.to_string()];
-    // a cartridge has no header to know it by: the platform says what it is (crates/lifter/src/atari2600.rs)
-    if r.platform == "atari-2600" { args.extend(["--platform".into(), "atari-2600".into()]); }
     for e in &r.entries { args.extend(["--entry".into(), format!("{e:x}")]); }
     if let Some(u) = user { args.extend(["--user".into(), u.to_string()]); }
     if pic { key.push_str("position-independent\n"); }
