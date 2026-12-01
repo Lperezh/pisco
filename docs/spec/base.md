@@ -46,7 +46,7 @@ sources = ["rt/windows-x86/d3d9*.c"]
 | `platform` | the system it imitates ([platforms/](platforms/)) |
 | `stability` | `stable` or `experimental` ([README.md](README.md#stability)) |
 | `architecture` | OCI's name of its CPU: `386`, `amd64`; `6502` for the Atari's (OCI has none) |
-| `os` | `windows`, `linux`, `microvm`, `ps5`, `dos`, `atari2600` |
+| `os` | `windows`, `linux`, `microvm`, `ps5`, `dos`, `atari2600`, `atari800xl` |
 | `provides` | the system libraries (DLLs; the PS5's modules) it answers for without a library, as an import table names them; an app may import from them |
 | `cpu.features` | the virtual CPU an app gets when its recipe does not say ([recipe.md](recipe.md#cpu-features)) |
 | `registry` | the registry every app of the base sees; a recipe's values are added and win |
@@ -89,3 +89,4 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 | `base/ps5:1` | `ps5` | experimental | the PS5's system libraries, for homebrew |
 | `base/dos:1` | `dos` | experimental | a DOS extender, DOS services and PC hardware for 32-bit protected-mode programs |
 | `base/atari-2600:1` | `atari-2600` | experimental | an Atari 2600: a cartridge's 6507 code lifted, its banks, the RIOT and the TIA |
+| `base/atari-800xl:1` | `atari-800xl` | experimental | an Atari 800XL: a 16 KB cartridge's 6502 code lifted, ANTIC, GTIA, POKEY, the PIA and what the OS does for it |

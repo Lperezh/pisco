@@ -2652,7 +2652,7 @@ fn main() {
 fn lift() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 3 {
-        eprintln!("usage: lifter <image.exe> <out.c> [--split N] [--base hex] [--entry hex]... [--builtin name.dll]... [--dll-dir <folder>=<guest folder>]... [--load <file>=<name>]... [--trace-pc] [--machine] [--program <elf>]... [--user <name>] [--platform atari-2600]");
+        eprintln!("usage: lifter <image.exe> <out.c> [--split N] [--base hex] [--entry hex]... [--builtin name.dll]... [--dll-dir <folder>=<guest folder>]... [--load <file>=<name>]... [--trace-pc] [--machine] [--program <elf>]... [--user <name>] [--platform atari-2600|atari-800xl]");
         std::process::exit(2);
     }
     let exe = std::path::Path::new(&args[1]);
@@ -2660,7 +2660,8 @@ fn lift() {
     if let Some(p) = args.iter().position(|a| a == "--platform").and_then(|i| args.get(i + 1)) {
         match p.as_str() {
             "atari-2600" => { if let Err(e) = atari2600::lift(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); } return; }
-            other => { eprintln!("lifter: --platform {other}: only atari-2600 is told this way (the other formats are known by their headers)"); std::process::exit(2); }
+            "atari-800xl" => { if let Err(e) = atari2600::lift_800xl(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); } return; }
+            other => { eprintln!("lifter: --platform {other}: only atari-2600 and atari-800xl are told this way (the other formats are known by their headers)"); std::process::exit(2); }
         }
     }
     let dir = exe.parent().unwrap_or(std::path::Path::new("."));

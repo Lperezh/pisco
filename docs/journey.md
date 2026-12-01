@@ -688,6 +688,15 @@ plays two games from seeds to their end and the recipe's session through `pisco 
 RAM and the picture are Stella's at every frame. [The Montezuma page](montezumas-revenge.md) has the plan and the
 numbers.
 
+### 3.37 The Atari 800XL's cartridge, with no OS ROM (2026-12-01)
+
+The 800XL's Montezuma is a 16 KB cartridge at 0x8000, the same 6502 lifted by the same front end. Its census found no
+call into the OS's ROM: the game counts only on the OS's reset and its vertical blank (the shadow registers copied
+into ANTIC and GTIA, the joystick, its own routines called). The `atari-800xl` runtime does that work in C, and no
+OS ROM is needed. ANTIC reads the display list a line at a time, GTIA draws the players
+over the playfield, POKEY plays four voices. The game starts, draws and plays in the page; its colours are atari800's
+NTSC generator fitted to the screenshots people know. No oracle checks it yet.
+
 ## 4. Roadblocks
 
 ### Resolved
