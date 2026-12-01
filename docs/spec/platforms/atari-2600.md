@@ -14,7 +14,7 @@ no header to know it by: the platform says what it is, and a builder must lift i
 are of 2 KB, 4 KB and 8 KB; an 8 KB one is Parker Brothers' E0 when its code uses E0's switches, else Atari's F8.
 
 `[run]` has `exe` (where the ROM is on the drive) and nothing else of its own: no display (the picture is the TIA's,
-160 pixels by 210 lines, shown 4 by 2), no arguments.
+160 pixels by 210 lines from the 36th after VSYNC ends, as ALE crops Stella's; shown 4 by 2), no arguments.
 
 ```toml
 [[input]]
@@ -34,4 +34,5 @@ exe = 'C:\Atari\montezuma_revenge.bin'
 
 The page's keys are the joystick and the console: the arrows (or W A S D), Space for the button, F1 select, F2 reset. A session or
 `SW_KEYS` gives the same keys. `SW_TRACE=3` logs the RAM at the end of each VSYNC, where Stella's (ALE's) is read:
-`tools/oracle-stella/oracle.py` compares the two, and `tests/run.sh montezuma2600` does it for Montezuma.
+`tools/oracle-stella/oracle.py` compares the two, and the pictures (`SW_DUMP_RAW` against ALE's `getScreenRGB`);
+`tests/run.sh montezuma2600` does both for Montezuma, and plays its session through `pisco run`.

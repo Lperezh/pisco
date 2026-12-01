@@ -58,8 +58,10 @@
 #   montezuma2600  Montezuma's Revenge on the Atari 2600 (docs/montezumas-revenge.md), when its ROM is there
 #            (MONTEZUMA_2600_ROM, default ~/games/montezuma_revenge.bin; ale-py's wheel has it) and Stella is
 #            (tools/setup-toolchain.sh stella): lifted with base/atari-2600 and run in Node on the virtual clock, its
-#            RAM (all 128 bytes) must be Stella's at every frame, with no input for 500 frames and through two games
-#            played from seeds (tools/oracle-stella/oracle.py) to their end or 1,500 frames
+#            RAM (all 128 bytes) and its picture (160 x 210) must be Stella's at every frame, with no input for 500
+#            frames and through two games played from seeds (tools/oracle-stella/oracle.py) to their end or 1,500 frames;
+#            then the recipe built by pisco build and its session (sessions/first-room.json) played by pisco run, the
+#            same checks against Stella playing the same steps
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
 #            built with its recipe and run in strict mode. Its calls until it asks for Direct3D 9 must be the
 #            ones it makes under Wine (recipes/narbacular-drop/traces/start.txt). Then the menu-to-level session
@@ -379,10 +381,21 @@ montezuma2600() {
   BASE=atari-2600 tools/build-app.sh "$rom" $d > $d.build.log 2>&1 || { echo "build failed ($d.build.log)"; return 1; }
   for seed in 0 1 2; do
     frames=1500; [ $seed = 0 ] && frames=500   # seed 0: no input at all
-    "$py" -I tools/oracle-stella/oracle.py play "$rom" $frames $seed $d/stella-$seed.txt $d/keys-$seed.json > $d/stella-$seed.log 2>&1 || { echo "Stella did not run it ($d/stella-$seed.log)"; return 1; }
-    SW_DUMP_RAW=/dev/null SW_KEYS="$(cat $d/keys-$seed.json)" SW_TRACE=3 SW_CLOCK=16667 SW_MAX_FRAMES=$((frames + 70)) timeout 600 node web/run-node.mjs $d/app.wasm "$rom" > $d/run-$seed.log 2>&1
+    "$py" -I tools/oracle-stella/oracle.py play "$rom" $frames $seed $d/stella-$seed.txt $d/keys-$seed.json $d/stella-$seed.rgb > $d/stella-$seed.log 2>&1 || { echo "Stella did not run it ($d/stella-$seed.log)"; return 1; }
+    SW_DUMP_RAW=$d/pisco-$seed.rgba SW_KEYS="$(cat $d/keys-$seed.json)" SW_TRACE=3 SW_CLOCK=16667 SW_MAX_FRAMES=$((frames + 70)) timeout 600 node web/run-node.mjs $d/app.wasm "$rom" > $d/run-$seed.log 2>&1
     echo -n "seed $seed: "; "$py" -I tools/oracle-stella/oracle.py compare $d/stella-$seed.txt $d/run-$seed.log || return 1
+    echo -n "seed $seed: "; "$py" -I tools/oracle-stella/oracle.py compare-screen $d/stella-$seed.rgb $d/pisco-$seed.rgba || return 1
+    rm -f $d/stella-$seed.rgb $d/pisco-$seed.rgba   # (200 MB a game)
   done
+  local r=recipes/montezumas-revenge-2600 s=recipes/montezumas-revenge-2600/sessions/first-room.json
+  target/release/pisco build $r --input rom="$rom" --out $d/image > $d/image.log 2>&1 || { echo "pisco build failed ($d/image.log)"; return 1; }
+  node tools/check-config.mjs $d/image > $d/check-config.log 2>&1 || { echo "the image's config is not the spec's ($d/check-config.log)"; return 1; }
+  "$py" -I tools/oracle-stella/oracle.py session "$rom" $s $d/stella-session.txt $d/stella-session.rgb > $d/stella-session.log 2>&1 || { echo "Stella did not play the session ($d/stella-session.log)"; return 1; }
+  SW_DUMP_RAW=$d/pisco-session.rgba SW_TRACE=3 SW_CLOCK=16667 timeout 600 target/release/pisco run $d/image --session $s > $d/run-session.log 2>&1
+  grep -q '^pisco: session done' $d/run-session.log || { echo "the session did not reach its end ($d/run-session.log)"; return 1; }
+  echo -n "session: "; "$py" -I tools/oracle-stella/oracle.py compare $d/stella-session.txt $d/run-session.log || return 1
+  echo -n "session: "; "$py" -I tools/oracle-stella/oracle.py compare-screen $d/stella-session.rgb $d/pisco-session.rgba || return 1
+  rm -f $d/stella-session.rgb $d/pisco-session.rgba
 }
 nd() {
   RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "$ND/Narbacular Drop.exe" out/nd > out/nd.build.log 2>&1 || { echo "build failed (out/nd.build.log)"; return 1; }
@@ -448,7 +461,7 @@ for s in ${*:-build layout spec store node bench win32 dos linux microvm avx ffp
   chrome) LINES_SHOWN=6 step chrome chrome ;;
   montezuma2600) if [ ! -f "${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}" ]; then echo "skip  montezuma2600: no ROM at MONTEZUMA_2600_ROM=${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}"
           elif ! "$HOME/tools/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null; then echo "skip  montezuma2600: no Stella (tools/setup-toolchain.sh stella)"
-          else LINES_SHOWN=3 step montezuma2600 montezuma2600; fi ;;
+          else LINES_SHOWN=8 step montezuma2600 montezuma2600; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   sm)     if command -v naga > /dev/null; then step sm tests/gfx/d3d9-sm.sh ${SM_CAPTURED:+$SM_CAPTURED/*}; else echo "skip  sm: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

@@ -132,6 +132,8 @@ if (argv.includes('--refresh')) {
   if (st && stm) fact('SimpleTriangle pixels (clang-cl, MSVC)', `${[st, stm].filter((l) => l.includes(want)).length} / 2 builds exact`, st.includes(want) && stm.includes(want));
   if (soak) { const h = soak.split('\n').filter((l) => l.startsWith('gpu frame')).map((l) => l.split(' ')[3]); fact('SimpleTriangle soak', `${h.length} frames, ${new Set(h).size} hash`, h.length >= 600 && new Set(h).size === 1); }
   if (eh) { const n = (eh.match(/^\[PASS\]/gm) || []).length; fact('MSVC C++ exceptions (real vcruntime140)', `${n} / 6`, n === 6); }
+  const m26 = logOf('out/test-montezuma2600.log');   // tests/run.sh montezuma2600: each run's RAM and picture against Stella's
+  if (m26) { const runs = m26.split('\n').filter((l) => /Stella's at every one$/.test(l)); fact("Montezuma's Revenge (Atari 2600) against Stella", `${runs.length} / 8 runs, RAM and picture at every frame`, runs.length === 8); }
   const pbr = logOf('out/pbr.chrome.log');
   if (pbr) {
     const h = pbr.split('\n').filter((l) => l.startsWith('gpu frame')).map((l) => l.split(' ')[3]);
