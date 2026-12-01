@@ -67,7 +67,9 @@ licences checkable, an app links only the runtime files of its base (`bases/<run
 them; `pisco sources` prints it): `base/windows-x86` is the core (`rt/*.c`) plus `rt/windows-x86/`;
 `base/windows-x64` the core, `rt/gdk/` and `rt/windows-x64/`; `base/xbox-series` the core, `rt/gdk/` and
 `rt/xbox-series/`; `base/linux-x64` three files of the core (`rt/core.c`, `rt/clock.c`, `rt/builtins.c`) and
-`rt/linux-x64/`, all our own; `base/microvm-x64` the same three files and `rt/microvm-x64/`, all our own too. (A Linux
+`rt/linux-x64/`, all our own; `base/microvm-x64` the same three files and `rt/microvm-x64/`, all our own too;
+`base/atari-2600` the same three, `rt/input.c`, `rt/gpu_ring.c`, `rt/mixer.c` and `rt/atari-2600/`, our own but for
+Stella's NTSC palette in `rt/atari-2600/palette.c` (GPL-2.0-or-later, `THIRD_PARTY.md`). (A Linux
 app is linked statically with a C library, musl's being MIT; that is the app's code, built outside the repository,
 not the runtime's. A machine's app is a kernel: Linux's is GPL-2.0-only, so a module with it is under GPL-2.0, and
 so are the programs lifted into that module, which must allow it: busybox and hello are GPL-2.0, fastfetch MIT, perl

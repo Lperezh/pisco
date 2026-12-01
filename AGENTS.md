@@ -12,7 +12,7 @@ Write in the project's plain style: short sentences, what was measured, no marke
 ## Commands
 
 ```sh
-tools/setup-toolchain.sh wasi                         # wasi-sdk into ~/tools (also: mingw musl naga)
+tools/setup-toolchain.sh wasi                         # wasi-sdk into ~/tools (also: mingw musl naga stella)
 cargo build --release -p pisco -p pisco-lifter
 BASE=<base> tools/build-app.sh <exe> out/<app>        # lift + compile -> out/<app>/app.wasm
 SW_CLOCK=16667 node web/run-node.mjs out/<app>/app.wasm <exe> [args]

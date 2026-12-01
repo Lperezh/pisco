@@ -131,9 +131,17 @@ Each milestone is one pull request (rule 6). The working branch is `atari`; a mi
   Stella's, all 128 bytes, at every frame: `tests/run.sh montezuma2600` checks 500 frames with no input and two
   games played from seeds (walking, jumping, ladders, deaths) to their game over, where ALE stops (1,026 and 778
   frames). It is skipped without the ROM (`MONTEZUMA_2600_ROM`) or without Stella.
-- **V3, V4, in part**: the TIA's picture (playfield, players, missiles, ball, collisions, HMOVE, Stella's NTSC
-  palette) to the page at 640x420, the joystick (arrows, Space; F1 select, F2 reset) and the TIA's two voices into the
-  mixer. Played by hand in Chrome on an M1 MacBook: from the first room to the rooms below it, with sound.
+- **V3**: the TIA's picture (playfield, players, missiles, ball, collisions, HMOVE, Stella's NTSC palette): 210 lines
+  from the 36th after VSYNC ends, the lines ALE crops Stella's frame to (measured: Stella's `Display.YStart`, 34,
+  counts its lines its own way). The same test sets each frame (`SW_DUMP_RAW`) against ALE's `getScreenRGB`: every
+  pixel is Stella's at every frame of the three runs.
+- **V4, in part**: the joystick (arrows or W A S D, Space; F1 select, F2 reset) from the page and from sessions, and
+  the TIA's two voices into the mixer. `sessions/first-room.json` (Joe down part of the middle ladder, back up, a
+  jump) is played by `pisco run` and by Stella (`oracle.py session`): RAM and picture equal at every frame. AUDC 2
+  steps its 4-bit register once every 31 ticks, as Stella's does; the sound is not yet compared with Stella's.
+- **V5**: `pisco build recipes/montezumas-revenge-2600 --input rom=<rom>`; its config conforms to
+  `docs/spec/config.schema.json` (`atari-2600`, `6502`, `atari2600`), checked by the test.
+- **V6, in part**: played by hand in Chrome on an M1 MacBook: from the first room to the rooms below it, with sound.
 
 ```
 BASE=atari-2600 tools/build-app.sh ~/games/montezuma_revenge.bin out/montezuma

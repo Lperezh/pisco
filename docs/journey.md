@@ -678,6 +678,16 @@ reads the patched fields where the routines run. The game reaches Privateer's Ho
 with sound through the lifted HMI drivers. [The Daggerfall guide](daggerfall.md) has the run instructions and
 comparison with DOSBox.
 
+### 3.36 An Atari 2600 cartridge, checked against Stella (2026-12-01)
+
+Montezuma's Revenge (Parker Brothers, 1984) is the first app that is not x86. The lifter reads its 8 KB as 6502
+code at every byte, a C function for each 1 KB unit in each of the four windows Parker Brothers' E0 scheme maps it
+into. The `atari-2600` runtime draws the TIA's picture as the beam goes, from the cycles the lifted code counts, and
+runs the RIOT's timer and the TIA's two voices. Stella, through ale-py, is the oracle: `tests/run.sh montezuma2600`
+plays two games from seeds to their end and the recipe's session through `pisco build` and `pisco run`, and the
+RAM and the picture are Stella's at every frame. [The Montezuma page](montezumas-revenge.md) has the plan and the
+numbers.
+
 ## 4. Roadblocks
 
 ### Resolved
