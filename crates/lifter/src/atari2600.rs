@@ -131,16 +131,28 @@ pub fn lift(rom_path: &std::path::Path, out: &std::path::Path) -> Result<(), Str
     let scheme = scheme_of(&rom)?;
     let units = rom.len() / 1024;
     let name = rom_path.file_name().unwrap().to_string_lossy().into_owned();
-    let mut c = String::new();
-    writeln!(c, "// lifted from {name} ({} bytes, scheme {}) by crates/lifter/src/atari2600.rs", rom.len(), ["2K", "4K", "F8", "E0"][scheme as usize]).unwrap();
-    c.push_str("#include \"atari-2600/atari.h\"\n");
+    let head = format!("// lifted from {name} ({} bytes, scheme {}) by crates/lifter/src/atari2600.rs\n#include \"atari-2600/atari.h\"\n", rom.len(), ["2K", "4K", "F8", "E0"][scheme as usize]);
+    // each (unit, window) function in a file of its own (app_<n>.c), compiled in parallel and each with little memory;
+    // app.c has the table of them and what the core looks for. Files of an earlier lift that this one does not
+    // write are removed (tools/build-app.sh compiles every app*.c)
+    let dir = out.parent().unwrap_or(std::path::Path::new("."));
+    for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with("app_") && (n.ends_with(".c") || n.ends_with(".c.o")) { let _ = std::fs::remove_file(e.path()); }
+    }
+    let mut c = head.clone();
     let mut table = vec![vec![None; 4]; units];
-    let (mut lifted, mut traps) = (0usize, 0usize);
+    let (mut lifted, mut traps, mut files) = (0usize, 0usize, 0usize);
     for (u, slots) in slots_of(scheme, units).iter().enumerate() {
         for &s in slots {
             let f = format!("u{u}s{s}");
-            let (l, t) = function(&mut c, &f, &rom, u, s, scheme);
-            lifted += l; traps += t;
+            let mut body = head.clone();
+            let (l, t) = function(&mut body, &f, &rom, u, s, scheme);
+            lifted += l; traps += t; files += 1;
+            // (a space before each `+`: C reads 0x85fe+a26 as one number, the `e+` an exponent)
+            let path = out.with_file_name(format!("app_{files}.c"));
+            std::fs::write(&path, body.replace("+a26.", " +a26.")).map_err(|e| format!("{}: {e}", path.display()))?;
+            writeln!(c, "void {f}(void);").unwrap();
             table[u][s] = Some(f);
         }
     }
@@ -157,11 +169,9 @@ pub fn lift(rom_path: &std::path::Path, out: &std::path::Path) -> Result<(), Str
     writeln!(c, "static const ModuleSection secs_0[]={{{{0x1000ull,0,{},{}}}}};", rom.len(), rom.len()).unwrap();
     writeln!(c, "const ModuleDef rt_modules[]={{{{\"{}\",0x1000ull,0x1000ull,{}ull,0,0,0,0,0,0,0,0,secs_0,1,0,0,0,0}}}};const unsigned rt_module_count=1;", name.replace('\\', "\\\\").replace('"', "\\\""), rom.len()).unwrap();
     c.push_str("const unsigned long long import_base=0,import_slots[]={0},import_targets[]={0};const unsigned import_count=0;const char*const import_names[]={0};\n");
-    // (a space before each `+`: C reads 0x85fe+a26 as one number, the `e+` an exponent)
-    let c = c.replace("+a26.", " +a26.");
     std::fs::write(out, c).map_err(|e| format!("{}: {e}", out.display()))?;
     std::fs::write(out.with_file_name("app.env"), "OS=atari2600\n").map_err(|e| e.to_string())?;
-    eprintln!("{name}: {} bytes, {} units, scheme {}: {} (unit, window) functions, {lifted} instructions lifted at every byte, {traps} bytes that do not decode as an instruction the lifter knows (each stops the app if reached)",
+    eprintln!("{name}: {} bytes, {} units, scheme {}: {} (unit, window) functions in {files} files, {lifted} instructions lifted at every byte, {traps} bytes that do not decode as an instruction the lifter knows (each stops the app if reached)",
         rom.len(), units, ["2K", "4K", "F8", "E0"][scheme as usize], table.iter().flatten().flatten().count());
     Ok(())
 }
