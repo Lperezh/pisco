@@ -16,7 +16,7 @@ permissions:
 concurrency: { group: gh-pages, cancel-in-progress: false }
 jobs:
   page:
-    if: ${{ !(github.event_name == 'release' && github.event.release.prerelease) }}
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -161,7 +161,7 @@ grep -q "no token\|credentials" $T/push.log || bad "refused without credentials,
 export PISCO_REGISTRY_TOKEN=secret
 $P push hello32 $R/hello32:1 > $T/push.log 2>&1 || { tail -3 $T/push.log; bad "pisco push hello32"; }
 digest=$(grep -o 'sha256:[0-9a-f]*' $T/push.log | tail -1)
-$P push hello32 $R/hello32:1 2>&1 | grep -q "0 blobs sent" || bad "a second push sent blobs again"
+$P push hello32 $R/hello32:1 > $T/push2.log 2>&1; grep -q "0 blobs sent" $T/push2.log || bad "a second push sent blobs again: $(tail -1 $T/push2.log)"   # (not piped into grep -q: with pipefail, grep leaving early fails the push)
 $P remove hello32 > /dev/null
 unset PISCO_REGISTRY_TOKEN
 $P pull $R/hello32:1 > $T/pull.log 2>&1 || { tail -3 $T/pull.log; bad "pisco pull by tag"; }
@@ -211,8 +211,9 @@ sed -e "s|^file = \"../../|file = \"$root/|" recipes/hello32/recipe.toml > $K/el
 want=$($P build recipes/hello32 --out $T/hello32-checkout 2> /dev/null | tail -1)
 for pisco in $PISCO_HOME/bin/pisco $K/elsewhere/bin/pisco; do
   ( cd $K/elsewhere
-    $pisco --version | grep -q "pisco 0.2.0" || echo "FAIL: $pisco --version: $($pisco --version 2>&1)"
-    $pisco --version | grep -q "$PISCO_HOME/kit/0.2.0 (a kit)" || echo "FAIL: $pisco does not use the kit: $($pisco --version 2>&1 | tail -1)"
+    v=$($pisco --version 2>&1)   # (kept, not piped into grep -q: grep leaving at the first line would fail pisco, with pipefail)
+    grep -q "pisco 0.2.0" <<< "$v" || echo "FAIL: $pisco --version: $v"
+    grep -q "$PISCO_HOME/kit/0.2.0 (a kit)" <<< "$v" || echo "FAIL: $pisco does not use the kit: $v"
     $pisco list | grep -q "no app is installed" || echo "FAIL: $pisco list: $($pisco list 2>&1)"
     rm -rf out; got=$($pisco build recipes/hello32 2> $K/build.log | tail -1)
     [ "$got" = "$want" ] || echo "FAIL: $pisco: hello32 from the kit is $got, from the checkout $want: $(tail -3 $K/build.log)"
@@ -257,7 +258,7 @@ kill $reg 2> /dev/null; unset PISCO_REGISTRY PISCO_OFFICIAL_SOURCE
 # 11. listed sources: the kit's sources.toml, and the user's over it
 printf '"@listed" = "file://%s"\n' $repo >> $PISCO_HOME/kit/0.2.0/sources.toml
 ( export PISCO_HOME=$K/listed
-  $kitpisco source list | grep -q "^@listed .*(listed" || echo "FAIL: pisco source list does not show the listed source: $($kitpisco source list 2>&1)"
+  grep -q "^@listed .*(listed" <<< "$($kitpisco source list 2>&1)" || echo "FAIL: pisco source list does not show the listed source: $($kitpisco source list 2>&1)"
   $kitpisco install @listed/hello-third --input program=$exe > $K/listed.log 2>&1 || echo "FAIL: pisco install @listed/hello-third: $(tail -2 $K/listed.log)"
   grep -q "third party" $K/listed.log || echo "FAIL: a listed source's recipe was not said to be a third party's"
   grep -q "git:file://$repo#hello-third@" $PISCO_HOME/apps/hello-third/index.json 2> /dev/null || echo "FAIL: the listed app does not record its source"
