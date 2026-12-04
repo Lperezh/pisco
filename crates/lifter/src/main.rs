@@ -2641,6 +2641,7 @@ fn starts_as_code(f: &Func, entry: u64) -> bool {
     true
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn main() {
     // (the backwards walk to a jump table's bound is recursive: give it room whatever the function's length)
     let done = std::thread::Builder::new().stack_size(256 << 20).spawn(lift).expect("thread").join();
@@ -2648,6 +2649,10 @@ fn main() {
         std::process::exit(101);
     }
 }
+// Built for WebAssembly (wasm32-wasip1, a research build: docs/research/builder-in-the-page.md) there are no threads:
+// the main stack is made as large instead, by the link (-C link-arg=-zstack-size=268435456)
+#[cfg(target_family = "wasm")]
+fn main() { lift() }
 
 fn lift() {
     let args: Vec<String> = std::env::args().collect();
