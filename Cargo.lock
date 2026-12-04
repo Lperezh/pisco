@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "pisco"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cab",
  "inno",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "pisco-lifter"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "iced-x86",
  "object",
