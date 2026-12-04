@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# cloud/ (the site on Cloudflare, a pnpm workspace of its own): types, lint, format and tests, on a pull request or a
+# push to main that touches it. It deploys nothing and reads no secret: the owner deploys (cloud/AGENTS.md).
+name: cloud
+on:
+  pull_request:
+    paths: ['cloud/**', 'lefthook.yml', '.github/workflows/cloud.yml']
+  push:
+    branches: [main]
+    paths: ['cloud/**', 'lefthook.yml', '.github/workflows/cloud.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: "cloud-${{ github.ref }}", cancel-in-progress: true }
+defaults:
+  run:
+    working-directory: cloud
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      LEFTHOOK: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: cloud/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm, cache-dependency-path: cloud/pnpm-lock.yaml }
+      - run: pnpm install --frozen-lockfile
+      - name: types
+        run: pnpm typecheck
+      - name: lint
+        run: pnpm lint
+      - name: format
+        run: pnpm format:check
+      - name: tests
+        run: pnpm test
+      - name: the vendored lint rules' own tests
+        run: pnpm test:rules

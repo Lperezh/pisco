@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PISCO</title>
+    <style>
+      body {
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        max-width: 36rem;
+        margin: 4rem auto;
+        padding: 0 1rem;
+        color: #1a1a1a;
+      }
+      code {
+        font-family: ui-monospace, monospace;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>PISCO</h1>
+    <p>PISCO runs x86 apps in WebAssembly. Apps that run from a link will be here.</p>
+    <p>Until then: <a href="https://github.com/Yhozen/pisco">github.com/Yhozen/pisco</a>.</p>
+    <p>
+      <small>This page is cross-origin isolated: <code id="isolated">?</code></small>
+    </p>
+    <script>
+      document.getElementById("isolated").textContent = String(self.crossOriginIsolated);
+    </script>
+  </body>
+</html>
