@@ -8,8 +8,8 @@
 //   2. Doom, with WebGPU (SwiftShader): nothing fetched before start; the click on the page around starts it, and
 //      it goes through checking, fetching (what the workers read counted: its WAD), compiling, starting,
 //      first-frame, running; its size; sound running; the keyboard taken by a click in the frame and given
-//      back by Esc held a second; mute and volume; stop, back to idle. Its numbers: the click to its first picture,
-//      what it fetched, as files and as sent
+//      back by Esc held a second; mute and volume; stop, back to idle; started again, quit from its menu: exit 0.
+//      Its numbers: the click to its first picture, what it fetched, as files and as sent
 //   3. a program: `args` then start, its first line, its exit; restart, the same again
 //   4. a save and a crash: an image whose module saves a file then traps, made here (tools/web-export.mjs exports it);
 //      and an app that is not there
@@ -144,6 +144,16 @@ const c = await chrome(gpuFlags);
   await c.evaluate(`send({ type: 'start' })`);
   const ff2 = await c.until((x) => x.type === 'first-frame', 60000, m);
   ok(ff2, `${drawApp} again: first picture ${ff2?.ms} ms after start, ${fetchedOf(before).length} requests for the image's files (the rest from the browser's cache)`);
+  // Doom quit from its menu on this fresh start (no Esc test before it): an app that draws ends by itself, `exit` 0
+  if (drawApp === 'doom') {
+    await c.click(320, 200); await sleep(500);
+    for (const [key, code, vk] of [['Escape', 'Escape', 27], ['ArrowUp', 'ArrowUp', 38], ['Enter', 'Enter', 13], ['y', 'KeyY', 89]]) {
+      await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk }); await sleep(150);
+      await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk }); await sleep(700);
+    }
+    const end = await c.until((x) => x.type === 'exit' || x.type === 'crash', 15000, m);
+    ok(end?.type === 'exit' && end.code === 0, `doom quit from its menu (Esc, Up, Enter, Y): ${end?.type} ${end?.code} after ${end?.ms} ms`);
+  }
 }
 
 // 3. a program: args, its first line, its exit; restart
@@ -152,7 +162,8 @@ const c = await chrome(gpuFlags);
   await c.until((m) => m.type === 'state' && m.state === 'idle', 8000);
   await c.evaluate(`send({ type: 'args', args: ${textApp === 'cowsay' ? `['moo', 'from', 'the', 'page']` : '[]'} }); send({ type: 'start' })`);
   const first = await c.until((m) => m.type === 'first-frame', 60000), exit = await c.until((m) => m.type === 'exit' || m.type === 'crash', 60000);
-  const text = await c.evaluate(`document.getElementById('player').contentDocument.getElementById('out').textContent`);
+  // (the terminal is drawn on the next animation frame: its text is waited for)
+  let text = ''; for (let i = 0; i < 30 && !(text || '').includes('moo from the page'); i++) { text = await c.evaluate(`document.getElementById('player').contentDocument.getElementById('out').textContent`); if (textApp !== 'cowsay') break; await sleep(100); }
   ok(first?.line !== undefined && exit?.type === 'exit' && exit.code === 0, `${textApp}: first line at ${first?.ms} ms ("${first?.line?.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim().slice(0, 40)}"), exit ${exit?.code} at ${exit?.ms} ms`);
   if (textApp === 'cowsay') ok(/moo from the page/.test(text), `  its arguments were the page's: "moo from the page" printed`);
   const n = (await c.got()).length;
