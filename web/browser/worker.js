@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // One guest thread. Output and exit go through a BroadcastChannel: the page reads it, whichever worker writes.
 // The app's files come from its folder's URL (`dir`), or for an app image from its drive (`drive`: the file layers,
-// served by tools/serve.mjs) where its folder is `folder` (web/image.mjs).
+// served by tools/serve.mjs) where its folder is `folder` (web/image.mjs), or, for an image exported for a web server, its
+// drive.json (`driveIndex`): what is on the drive is answered here, and a file is read from `files` by its sha256.
 import { loadSide } from '../side.mjs';
-import { driveName } from '../image.mjs';
+import { driveName, Drive } from '../image.mjs';
+import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
 const bus = new BroadcastChannel('pisco');
 bus.onmessage = (e) => { if (e.data.stop) close(); };
@@ -20,7 +22,7 @@ onmessage = (e) => {
   } else run(e.data);
 };
 function run(d) {
-  const { module, memory, dir, drive = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start' } = d;
+  const { module, memory, dir, drive = null, driveIndex = null, files: filesUrl = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start' } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
@@ -61,8 +63,19 @@ function run(d) {
   const enc_ = (p) => p.split('/').map(encodeURIComponent).join('/');
   // a name the runtime asks for: in the app's folder, or "c:/..." on the drive (only an app image has one)
   const urlOf = (name) => (drive ? drive + enc_(driveName(name, folder)) : /^c:(\/|$)/i.test(name) ? null : dir + enc_(name));
+  let index = null; const indexed = () => (index ??= Drive.fromIndex(driveIndex));   // (made when first asked: most pooled workers never are)
   const file = (name) => {
-    if (!files.has(name)) { const u = urlOf(name); let data = null; if (u) { const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.send(); if (x.status === 200) data = new Uint8Array(x.response); } files.set(name, data); }
+    if (!files.has(name)) {
+      const h = driveIndex ? indexed().sha256(driveName(name, folder)) : null, u = driveIndex ? h && filesUrl + h : urlOf(name);
+      let data = null;
+      if (u) {
+        const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.send();
+        if (x.status === 200) { data = new Uint8Array(x.response); bus.postMessage({ fetched: data.length }); }
+        // a file named by its hash is checked against it (docs/spec/image.md#an-image-over-http)
+        if (data && h && sha256(data) !== h) { bus.postMessage({ out: `pisco: ${u} does not have that sha256: not read\n` }); data = null; }
+      }
+      files.set(name, data);
+    }
     return files.get(name);
   };
   // a file's size or kind, or a folder's listing, asked once: the server's files never change while the app runs (its
@@ -70,6 +83,7 @@ function run(d) {
   // textures dozens of times a second: uncached, its thread spent most of its time waiting here)
   const answers = new Map();
   const ask = (name, what) => {
+    if (driveIndex) { const d = indexed(), p = driveName(name, folder), r = what === 'stat' ? d.stat(p) : what === 'list' ? d.list(p) : what === 'link' ? d.link(p) : d.exec(p); return what === 'stat' ? (r === -1 ? null : String(r)) : r === null ? null : String(r); }
     const key = `${what}\0${name}`;
     if (!answers.has(key)) { const u = urlOf(name); let r = null; if (u) { const x = new XMLHttpRequest(); x.open('GET', `${u}?${what}`, false); x.send(); if (x.status === 200) r = x.responseText; } answers.set(key, r); }
     return answers.get(key);

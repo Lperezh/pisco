@@ -60,6 +60,8 @@
 #            server on this machine's loopback (the guest's gateway, 10.0.2.2)
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
+#   web      tests/web.sh: images exported for a web server (tools/web-export.mjs) the same twice, and run in headless
+#            Chrome from the tree as from their folders; the images pulled into the store (skipped without)
 #   montezuma800xl  tests/gfx/montezuma800xl.sh: Montezuma's Revenge on the Atari 800XL, when its cartridge is there
 #            (MONTEZUMA_800XL_ROM): its recipe built by pisco build, its session played by pisco run to its end; with
 #            atari800 (tools/setup-toolchain.sh atari800) how many of its pictures are the oracle's (measured)
@@ -470,6 +472,7 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
   kernel) if [ -f out/linux/vmlinux ]; then LINES_SHOWN=2 step kernel kernel; else echo "skip  kernel: out/linux is not built (tools/build-linux.sh)"; fi ;;
   net)    if [ -f out/linux/vmlinux ]; then LINES_SHOWN=3 step net net; else echo "skip  net: out/linux is not built (tools/build-linux.sh)"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;
+  web)    LINES_SHOWN=7 step web tests/web.sh ;;
   montezuma2600) if [ ! -f "${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}" ]; then echo "skip  montezuma2600: no ROM at MONTEZUMA_2600_ROM=${MONTEZUMA_2600_ROM:-$HOME/games/montezuma_revenge.bin}"
           elif ! "$HOME/tools/ale-venv/bin/python" -c 'import ale_py' 2> /dev/null; then echo "skip  montezuma2600: no Stella (tools/setup-toolchain.sh stella)"
           else LINES_SHOWN=8 step montezuma2600 montezuma2600; fi ;;

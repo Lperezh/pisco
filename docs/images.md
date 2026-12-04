@@ -55,6 +55,13 @@ drive from `tools/serve.mjs`, which serves an image's drive below `<image>/c/`. 
 and the rest of `C:\` (`C:\WINDOWS\win.ini`). What the app writes stays where M5 put it, outside the image:
 `SW_SAVES` in Node, OPFS in the browser (keyed by the image's app, so saves survive a rebuild).
 
+For a web server, an image is exported to plain files (`node tools/web-export.mjs <out> <image>...`,
+[spec/image.md](spec/image.md#an-image-over-http)): its documents and modules below `images/<app>/<version>/`, its
+drive as `drive.json`, each of its files once below `files/sha256/`, and the page below `play/<version>/`, which runs
+`?app=<app>`. Any server that sends the isolation headers serves that tree; `tools/serve.mjs <port> <out>` does, and
+compresses (Doom's click: 31.3 MB of files, 9.9 MB sent). The workers then answer the drive from `drive.json` and
+read a file by its hash, checking it; `tests/run.sh web` runs the pulled images both ways.
+
 The old invocation keeps working: `node web/run-node.mjs app.wasm <the app's .exe>`.
 
 ## Recipes

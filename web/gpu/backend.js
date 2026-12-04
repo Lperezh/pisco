@@ -181,7 +181,9 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
   // ---- shaders and pipelines ----
   const shader = (digest) => {
     if (!shaders.has(digest)) shaders.set(digest, (async () => {
-      const [w, j] = await Promise.all([fetch(`${dir}shaders/${digest}.wgsl`), fetch(`${dir}shaders/${digest}.json`)]);
+      // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
+      const at = (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetch(u) : { ok: false }; };
+      const [w, j] = await Promise.all([at(`shaders/${digest}.wgsl`), at(`shaders/${digest}.json`)]);
       if (!w.ok || !j.ok) { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
       const code = await w.text(), info = await j.json();
       const module = device.createShaderModule({ code });

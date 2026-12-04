@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Runs a lifted title in headless Chrome and prints its output: node tools/run-chrome.mjs <title.wasm> <title.exe> [args...]
 //   or an app image: node tools/run-chrome.mjs <image> [args...] (web/image.mjs; its shots go to <image>-shots/)
+//   or an app of a tree tools/web-export.mjs wrote: node tools/run-chrome.mjs <tree> <app> [args...], the tree served
+//   as it is, as any web server would (/play/<version>/?app=<app>; VERSION=<v> when it has several)
 // Starts tools/serve.mjs and Chrome, follows the page console through the DevTools protocol. WebGPU runs on
 // SwiftShader (Chrome's CPU Vulkan), as in Horizon's WEB.md, so no GPU is needed.
 // Environment: CHROME (its binary; by default google-chrome, or Chrome's app on macOS), TIMEOUT (s, default 600), PAGE ('pace=off&hash=1': more page options), and the runtime's own SW_*
@@ -22,13 +24,15 @@ import { spawn } from 'node:child_process'; import path from 'node:path'; import
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
 import { isImageDir } from '../web/image.mjs';
 const argv = process.argv.slice(2), image = (await isImageDir(argv[0])) ? path.resolve(argv[0]) : null;
-const [wasm, exe, ...args] = image ? [null, null, ...argv.slice(1)] : argv;
+const tree = !image && fs.existsSync(path.join(argv[0], 'play')) ? path.resolve(argv[0]) : null;
+const version = tree && (process.env.VERSION || fs.readdirSync(path.join(tree, 'play'))[0]), app = tree && argv[1];
+const [wasm, exe, ...args] = image ? [null, null, ...argv.slice(1)] : tree ? [null, null, ...argv.slice(2)] : argv;
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const port = +(process.env.PORT || 8000 + Math.floor(Math.random() * 1000)), dbg = port + 1000;
 const capture = process.env.CAPTURE ? path.resolve(process.env.CAPTURE) : null;
-const dirs = image ? [image] : [path.dirname(path.resolve(wasm)), path.dirname(path.resolve(exe))];
-const shots = image ? `${image}-shots` : path.join(path.dirname(path.resolve(wasm)), 'shots');
-const server = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []),
+const dirs = image ? [image] : tree ? [] : [path.dirname(path.resolve(wasm)), path.dirname(path.resolve(exe))];
+const shots = image ? `${image}-shots` : tree ? path.join(tree, `${app}-shots`) : path.join(path.dirname(path.resolve(wasm)), 'shots');
+const server = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []),
   '--shots', shots], { stdio: 'inherit' });
 // the runtime's settings for the page: every SW_* of the environment (SW_TRACE has its own, older, page option), the session as its steps
 const settings = Object.entries(process.env).filter(([k]) => k.startsWith('SW_') && k !== 'SW_TRACE' && k !== 'SW_SESSION');
@@ -74,7 +78,7 @@ ws.onmessage = (e) => {
 };
 ws.onopen = () => {
   send('Runtime.enable');
-  url = `http://127.0.0.1:${port}/browser/index.html?${image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
+  url = `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   send('Page.navigate', { url });
   // SHOTS_AT=<s>,<s>...: the page then, as <SHOTS (default shot)>-<s>.png
   for (const t of (process.env.SHOTS_AT || '').split(',').filter(Boolean)) setTimeout(() => { timed.set(++id, `${process.env.SHOTS || 'shot'}-${t}.png`); ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } })); }, +t * 1000);

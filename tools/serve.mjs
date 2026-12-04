@@ -8,13 +8,53 @@
 // is saved as <dir>/<name>.png.
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
 // file layers stacked, below /files/<n>/c/ (with ?stat and ?list as for a folder).
+// A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
+// makes it smaller; a folder's index.html is sent for the folder. Files named by their hash (below blobs/sha256/ or
+// files/sha256/: an image exported by tools/web-export.mjs) are said never to change; the rest are checked each time.
 import { isImageDir, openImageDir } from '../web/image.mjs';
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process'; import { promisify } from 'node:util';
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
 const si = argv.indexOf('--shots'); const shotsDir = si >= 0 ? argv.splice(si, 2)[1] : null;
 const [port, root, ...extra] = argv;
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wgsl': 'text/plain' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json', '.wgsl': 'text/plain',
+  '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
+// already compressed: sent as they are
+const packed = new Set(['.png', '.jpg', '.webp', '.mp4', '.webm', '.gz', '.br', '.zip', '.7z', '.xz', '.zst']);
+// a file's compressed bytes, kept while the file is the same (its path, size and time): Doom's WAD takes about a
+// second to compress, once. Up to 1 GB is kept; null when compressing does not make it smaller by 1/16
+const packedCache = new Map(); let packedBytes = 0;
+const brotli = promisify(zlib.brotliCompress), gzip = promisify(zlib.gzip);
+async function compressed(file, st, enc) {
+  const key = `${enc}\0${file}\0${st.size}\0${st.mtimeMs}`;
+  if (!packedCache.has(key)) packedCache.set(key, fs.promises.readFile(file).then(async (data) => {
+    const z = enc === 'br' ? await brotli(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } }) : await gzip(data, { level: 6 });
+    if (z.length > data.length - data.length / 16) return null;
+    packedBytes += z.length; if (packedBytes > 1 << 30) { packedCache.clear(); packedBytes = 0; }
+    return z;
+  }));
+  return packedCache.get(key);
+}
+const immutable = (p) => /\/(blobs|files)\/sha256\/[0-9a-f]{64}$/.test(p);
+// a plain file, as a web server sends it: a Range, or compressed when the browser takes it and it shrinks
+async function sendFile(req, res, file, st, head, p) {
+  const type = types[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  const h = { ...head, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': immutable(p) ? 'public, max-age=31536000, immutable' : 'no-cache', 'Vary': 'Accept-Encoding' };
+  const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  if (range && (range[1] || range[2])) {
+    let a = range[1] ? +range[1] : Math.max(0, st.size - +range[2]), b = range[1] && range[2] ? Math.min(+range[2], st.size - 1) : st.size - 1;
+    if (a >= st.size || a > b) { res.writeHead(416, { ...h, 'Content-Range': `bytes */${st.size}` }).end(); return; }
+    res.writeHead(206, { ...h, 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Content-Length': b - a + 1 });
+    if (req.method === 'HEAD') res.end(); else fs.createReadStream(file, { start: a, end: b }).pipe(res);
+    return;
+  }
+  const accept = req.headers['accept-encoding'] || '', enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
+  const z = enc && st.size >= 1024 && !packed.has(path.extname(file).toLowerCase()) ? await compressed(file, st, enc).catch(() => null) : null;
+  res.sent = z ? `${z.length} ${enc} (${st.size})` : `${st.size}`;
+  if (z) { res.writeHead(200, { ...h, 'Content-Encoding': enc, 'Content-Length': z.length }).end(req.method === 'HEAD' ? undefined : z); return; }
+  res.writeHead(200, { ...h, 'Content-Length': st.size });
+  if (req.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
+}
 const FPS = 35; // Doom's tic rate; other apps get every 35th of a second
 let cap = null, audioChunks = [], marks = []; // audio chunks (with their times) may come before the first frame
 function captureFrame(meta, body) {
@@ -75,7 +115,7 @@ function saveShot(meta, body) {
 const images = new Map(); // n -> the image in extra dir n (null: a plain folder)
 const imageOf = (n) => { if (!images.has(n)) images.set(n, isImageDir(extra[n]).then((is) => (is ? openImageDir(extra[n], { wasm: false }) : null))); return images.get(n); };
 http.createServer(async (req, res) => {
-  if (process.env.SERVE_LOG) res.on("close", () => console.error(`serve: ${req.method} ${req.url} ${res.statusCode}${res.writableFinished ? "" : " (not finished)"}`));   // SERVE_LOG=1: each request
+  if (process.env.SERVE_LOG) res.on("close", () => console.error(`serve: ${req.method} ${req.url} ${res.statusCode} ${res.sent ?? '-'}${res.writableFinished ? "" : " (not finished)"}`));   // SERVE_LOG=1: each request
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname), base = root;
   const head = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Type': 'text/plain' };
   if (req.method === 'POST' && p.startsWith('/capture/')) {
@@ -104,11 +144,14 @@ http.createServer(async (req, res) => {
     res.writeHead(200, { ...head, 'Content-Type': types[path.extname(name)] || 'application/octet-stream', 'Content-Length': data.length }).end(data);
     return;
   }
-  // file names are matched without regard to case, as the app expects of Windows
-  let file = path.resolve(base);
-  for (const part of path.normalize(p).split(path.sep).filter(Boolean)) {
-    let list = []; try { list = fs.readdirSync(file); } catch {}
-    file = path.join(file, list.find((f) => f.toLowerCase() === part.toLowerCase()) || part);
+  // file names are matched without regard to case, as the app expects of Windows (when the name as written is not there)
+  let file = path.join(path.resolve(base), path.normalize('/' + p));
+  if (!fs.existsSync(file)) {
+    file = path.resolve(base);
+    for (const part of path.normalize(p).split(path.sep).filter(Boolean)) {
+      let list = []; try { list = fs.readdirSync(file); } catch {}
+      file = path.join(file, list.find((f) => f.toLowerCase() === part.toLowerCase()) || part);
+    }
   }
   if (!file.startsWith(path.resolve(base))) { res.writeHead(403).end(); return; }
   const query = new URL(req.url, 'http://x').search;
@@ -117,8 +160,11 @@ http.createServer(async (req, res) => {
   if (query === '?exec') { fs.stat(file, (err, st) => res.writeHead(200, head).end(err || st.isDirectory() ? '-1' : st.mode & 0o100 ? '1' : '0')); return; }
   if (query === '?list') { fs.readdir(file, { withFileTypes: true }, (err, es) => { if (err) res.writeHead(404, head).end(); else res.writeHead(200, head).end(es.map((e) => e.name + (e.isDirectory() ? '/' : '') + '\n').join('')); }); return; }
   fs.stat(file, (err, st) => {
+    if (!err && st.isDirectory()) {   // a folder: its index.html (a name without its last / is sent there first)
+      if (!p.endsWith('/')) { res.writeHead(301, { ...head, Location: new URL(req.url, 'http://x').pathname + '/' + query }).end(); return; }
+      file = path.join(file, 'index.html'); try { st = fs.statSync(file); } catch (e) { err = e; }
+    }
     if (err || !st.isFile()) { res.writeHead(404, head).end(); return; }
-    res.writeHead(200, { ...head, 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size });
-    fs.createReadStream(file).pipe(res);
+    sendFile(req, res, file, st, head, p).catch((e) => { console.error(`serve: ${e.message}`); res.destroy(); });
   });
 }).listen(+port, '127.0.0.1');

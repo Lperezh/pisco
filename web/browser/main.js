@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Starts a lifted title in this page: ?wasm=<title.wasm>&exe=<the title's .exe>&args=<space-separated>
 // or an app image (web/image.mjs, docs/images.md): ?image=<the image's URL, served by tools/serve.mjs>&args=<more>
+// or, where the page was exported beside its images (tools/web-export.mjs: play/<version>/), ?app=<name>: the image
+// images/<name>/<the page's version>/ of the same tree
 // The app's threads (its main thread too) run in workers; this page owns what a console would: the GPU
 // (web/gpu/backend.js, on this thread), the speakers (an AudioWorklet playing the app's mixer ring), and the
 // keyboard and gamepad (written into the app's input block), or for a Windows desktop app the keyboard and the
@@ -15,7 +17,7 @@
 //          &probe=<n> (log presented frame n's size, centre and corner pixels, and how many pixels differ from the
 //          corner: a check that needs no image file)
 import { startBackend } from '../gpu/backend.js';
-import { fetchImage, blobPath } from '../image.mjs';
+import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
@@ -111,7 +113,7 @@ function render() {
   });
 }
 const log = (s) => { console.log(s); print(s + '\n'); };
-const startPooled = (slot) => { const w = new Worker('worker.js', { type: 'module' }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
+const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
@@ -146,7 +148,7 @@ async function startAudio(addr) {
   let ctx;
   try {
     ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-    await ctx.audioWorklet.addModule('audio-worklet.js');
+    await ctx.audioWorklet.addModule(new URL('audio-worklet.js', import.meta.url));
     const node = new AudioWorkletNode(ctx, 'pisco-ring', { outputChannelCount: [2] });
     node.port.postMessage({ buffer: memory.buffer, addr });
     node.connect(ctx.destination);
@@ -313,14 +315,24 @@ else {
     } else log('gpu: WebGPU is not available in this browser');
   } catch (err) { log(`gpu: ${err.message}`); }
   // an app image: its module, its drive (the file layers, served below <image>/c/) and its settings (exe, registry)
-  const image = q.get('image') ? await fetchImage(new URL(q.get('image'), location.href).href).catch((e) => { log(`image: ${e.message}`); return null; }) : null;
-  if (q.get('image') && !image) { console.log('pisco exit 125'); throw new Error('no image'); }
+  const version = document.querySelector('meta[name="pisco-version"]')?.content;
+  const imageUrl = q.get('image') ? new URL(q.get('image'), location.href).href
+    : q.get('app') && version ? new URL(`../../images/${encodeURIComponent(q.get('app'))}/${version}/`, location.href).href : null;
+  if (q.get('app') && !version) log('image: ?app= needs the page as tools/web-export.mjs writes it (play/<version>/); ?image=<url> otherwise');
+  const image = imageUrl ? await fetchImage(imageUrl).catch((e) => { log(`image: ${e.message}`); return null; }) : null;
+  if ((q.get('image') || q.get('app')) && !image) { console.log('pisco exit 125'); throw new Error('no image'); }
   // a machine's programs lifted ahead of time (the config's `lifted`, by the sha256 of their image): fetched and compiled
   // beside the title's module, loaded by the worker when the machine first meets one (worker.js host.program_image)
-  const liftedP = Promise.all(Object.entries(image?.config.lifted || {}).map(async ([sha, d]) => [sha, await WebAssembly.compile(await (await fetch(image.url + blobPath(d))).arrayBuffer())]));
-  const module = await WebAssembly.compile(image ? image.wasm : await (await fetch(q.get('wasm'))).arrayBuffer());
+  const liftedP = Promise.all(Object.entries(image?.config.lifted || {}).map(async ([sha, d]) => [sha, await WebAssembly.compile(await image.blob(d))]));
+  const module = await WebAssembly.compile(image ? await image.wasm() : await (await fetch(q.get('wasm'))).arrayBuffer());
   const lifted = new Map(await liftedP);
-  if (image) { drive = image.drive; folder = image.settings.folder; dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/'; console.log(`image: ${image.settings.name} (manifest ${image.digest})`); }
+  if (image) {
+    drive = image.drive; folder = image.settings.folder;
+    // the GPU back end's own reads (shaders) by URL: below <image>/c/, or for a drive.json a URL the worker answers
+    if (drive) dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/';
+    else { const d = Drive.fromIndex(image.driveIndex); dir = (rel) => { const h = d.sha256(driveName(rel, folder)); return h ? image.files + h : null; }; }
+    console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''})`);
+  }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true });
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
@@ -343,13 +355,13 @@ else {
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   // a machine's programs in modules of their own (rt/microvm-x64): fetched here, loaded by the worker (web/side.mjs)
-  const side = image?.config.side ? await Promise.all(Object.entries(image.config.side).map(async ([n, d]) => [n, await (await fetch(image.url + blobPath(d))).arrayBuffer()])) : [];
-  boot = { module, memory, dir, drive, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side, lifted };
+  const side = image?.config.side ? await Promise.all(Object.entries(image.config.side).map(async ([n, d]) => [n, (await image.blob(d)).buffer])) : [];
+  boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side, lifted };
   for (let i = 0; i < POOL; i++) startPooled(i);
   const compiled = new Map();
-  const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, fetch(image.url + blobPath(digest)).then((r) => r.arrayBuffer()).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
+  const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
   const startProcess = (data) => {
-    const w = new Worker('worker.js', { type: 'module' }); workers.push(w);
+    const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w);
     w.onmessage = async (e) => {
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       if (m.fork) startProcess({ ...boot, module: m.fork.module, memory: m.fork.memory, pid: m.fork.pid, mode: 'fork', tids: one(), args: [], tid: 0, pool: { ctl, slot: -1 } });
