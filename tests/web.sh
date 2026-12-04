@@ -24,8 +24,10 @@ diff -r $T/a $T/b > $T/export.diff || { echo "two exports differ ($T/export.diff
 echo "exported twice, the same bytes: $(find $T/a -type f | wc -l) files, $(du -sh $T/a | cut -f1)"
 rm -rf $T/b
 # 2. each image from the tree, against the same image from its folder
+names=()
 for img in "${images[@]}"; do
   app=$(node -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1]+"/index.json"));console.log(c.manifests[0].annotations["org.opencontainers.image.ref.name"])' "$img")
+  names+=("$app")
   case $app in
     doom) PAGE=probe=5 DURATION=25 TIMEOUT=60 node tools/run-chrome.mjs $T/a doom > $T/doom.txt 2>&1
           p=$(grep -o 'probe frame 5: .*' $T/doom.txt)
@@ -41,7 +43,7 @@ for img in "${images[@]}"; do
 done
 # 3. the player, embedded
 draw=""; text=""
-for img in "${images[@]}"; do case $(basename "$img") in doom) draw=doom ;; cowsay) text=cowsay ;; fastfetch) [ -z "$text" ] && text=fastfetch ;; esac; done
+for n in "${names[@]}"; do case $n in doom) draw=doom ;; cowsay) text=cowsay ;; fastfetch) [ -z "$text" ] && text=fastfetch ;; esac; done
 if [ -n "$draw" ] && [ -n "$text" ]; then
   if node tests/player.mjs $T/a $draw $text > $T/player.txt 2>&1; then echo "the player: $(grep -c '^ok' $T/player.txt) checks ($(grep -o 'doom: first picture [0-9]* ms' $T/player.txt | head -1) after the click)"
   else echo "the player: $(grep -c '^FAIL' $T/player.txt) failed ($T/player.txt):"; grep '^FAIL' $T/player.txt | head -5; fail=1; fi
