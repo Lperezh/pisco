@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// node tools/catalogue.mjs [--out <dir>] [--sources <sources.toml>]: the catalogue of apps, without a server
+// node tools/catalogue.mjs [--out <dir>] [--sources <sources.toml>] [--measured <dir>]: the catalogue of apps, without a server
 // (docs/images.md#the-catalogue): <dir>/index.json and <dir>/index.html, from the official recipes (recipes/) and the
 // listed sources (sources.toml, or --sources: each fetched, one commit, only its recipes/). For each app: its base,
 // what it needs (ready to pull / fetched from its publisher / your own file, with each input's sha256 and where),
 // its level (docs/status.md#levels) and the command that installs it; what a person reads about it
 // (recipes/<app>/listing.toml, listings/<app>.toml for an app with no recipe yet: tools/listing.mjs); its parts (parts.toml). Without --out it checks that every recipe is
-// read and prints the list. .github/workflows/catalogue.yml writes it into out/site/catalogue/ (the site's /catalogue/,
-// which the site's deployment uploads: docs/spec/catalogue.md#where), and pisco search reads index.json when there is
+// read and prints the list. --measured: what tools/publish.sh measured of this version's images
+// (<dir>/<app>/<version>.json: docs/spec/catalogue.md#what-a-release-measures). .github/workflows/catalogue.yml writes it into out/site/catalogue/ (the site's /catalogue/,
+// which .github/workflows/catalogue.yml puts on the site: docs/spec/catalogue.md#where), and pisco search reads index.json when there is
 // no checkout (packaging/registry.toml's catalogue).
 // Recipes are read by pisco itself (pisco recipe <dir> --json: the one reader of recipes); PISCO says which pisco.
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
@@ -84,6 +85,19 @@ for (const { ns, url } of listed) {
     }
   } catch (e) { warnings.push(`${ns} (${url}): ${e.stderr?.toString().trim() || e.message}: left out`); }
   finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// what the release measured of each image it published (tools/publish.sh: out/site/measured/<app>/<version>.json)
+const measuredDir = opt('--measured');
+for (const a of apps) {
+  const f = measuredDir && a.source === 'official' && a.needs === 'pull' ? path.join(measuredDir, a.app, `${version}.json`) : null;
+  const m = f && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : null;
+  if (m && (m.schema !== 1 || m.app !== a.app || m.pisco !== version)) { errors.push(`${f}: not ${a.app}'s measurement for pisco ${version}`); continue; }
+  a.measured = m ? { date: m.date, machine: m.machine, host: m.host, how: m.how, first_seconds: m.first_seconds, end_seconds: m.end_seconds, image: m.image } : null;
+  a.download = m?.download ?? null;
+  a.media = m ? { poster: m.media?.poster ?? null, recording: m.media?.recording ?? null } : null;
+  // the player of this version, on the site (docs/player.md): a published app's link, which says before any fetch that it draws
+  a.play = a.source === 'official' && a.needs === 'pull' ? `/play/${version}/?app=${a.app}${a.needs_gpu ? '&needs=webgpu' : ''}` : null;
 }
 
 // apps that run but have no recipe yet (listings/<app>.toml): said apart, so that pisco search does not offer them

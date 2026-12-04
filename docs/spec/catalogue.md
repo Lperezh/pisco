@@ -10,7 +10,7 @@ pages. Its JSON Schema is [catalogue.schema.json](catalogue.schema.json).
 
 | Address | For | Written |
 |---|---|---|
-| `https://pisco.rccpr.tech/catalogue/index.json` (and `index.html`) | `pisco` after 0.2.x (`catalogue` in `packaging/registry.toml`), the store | by `.github/workflows/catalogue.yml` into `out/site/catalogue/`, uploaded by the site's deployment |
+| `https://pisco.rccpr.tech/catalogue/index.json` (and `index.html`) | `pisco` after 0.2.x (`catalogue` in `packaging/registry.toml`), the store | by `.github/workflows/catalogue.yml` into `out/site/catalogue/`, and put on the site by it (`cloud/`: `pnpm put`) unless `PISCO_CLOUD_DEPLOY` is `false` |
 | `https://yhozen.github.io/pisco/catalogue/index.json` | `pisco` 0.2.x, whose kits name it | **frozen**: the file `pisco` 0.2.0's release left there. Nothing writes it again; it lists 0.2.0's images, which are the ones 0.2.x runs |
 
 `PISCO_CATALOGUE` gives `pisco` another URL or a file. `tools/catalogue.mjs --out <dir>` writes the two files into
@@ -65,6 +65,10 @@ Each app:
 | `build` | added: its listing's `[build]`, or null |
 | `needs_gpu` | added, derived: whether it draws, so a page can say what is missing before it fetches anything (the player's `needs=webgpu`, [docs/player.md](../player.md)). Decided as the player decides it from the config (`web/image.mjs`: a Windows app draws when it has a `run.display`; a Linux app or a machine's does not; the consoles', the PS5's, DOS's and the Ataris' always do) |
 | `checked` | added, derived from [status.md](../status.md#levels): `level` (`builds`, `starts`, `plays`) apart from its `note`, the `oracle`, the `tests` (steps of `tests/run.sh`), and `date`, the day the app's row there last changed (from git; null where the history is not there) |
+| `measured` | added, measured when the release ran its image ([below](#what-a-release-measures)): `date`, `machine`, `host`, `how`, `first_seconds`, `end_seconds`, `image` (the manifest's digest); null when not measured |
+| `download` | added, derived from the image: what a page fetches, `bytes` and `gzip`, `files`, `file_bytes`, `module_bytes`; null when not measured |
+| `media` | added: the site's paths of its `poster` and `recording`, or null |
+| `play` | added: a published app's link to the player on the same site, `/play/<version>/?app=<app>`, with `&needs=webgpu` when it draws ([player.md](../player.md)); null otherwise |
 <!-- /catalogue-app -->
 
 `tests/catalogue.mjs` (`tests/run.sh spec`) checks that what `tools/catalogue.mjs` writes is what the schema says,
@@ -100,6 +104,28 @@ them strictly (`tools/listing.mjs`): an unknown key, a missing one or a wrong ki
 
 Nothing in a listing is copied from a game we do not build: no picture, and no words of its maker's. What is
 derived (`needs_gpu`, `checked`, and what a release measures) is never typed in a listing.
+
+## What a release measures
+
+When a release's images are published, `tools/publish.sh` runs each one, and records what it saw in the site's
+folder (`out/site/`, never the repository):
+
+- `measured/<app>/<version>.json`: the day, the machine (its processor, cores, system, memory, the Node it ran on),
+  how it was run, and in seconds from the start: the first picture (Doom: its first frame drawn, on the null GPU) or,
+  for a program, its first line (`first_seconds`), and its end (`end_seconds`). Today it is measured in Node
+  (`pisco run`), not in a browser; `host` says so.
+- What a page fetches (`download`): what `tools/web-export.mjs` writes of the image ([image.md](image.md#an-image-over-http)),
+  the page itself apart: every file of its drive once (by sha256), its modules and its documents (`index.json`,
+  `drive.json`, the manifest, the config), in bytes, and gzip-compressed as a server sends them (a file only when that
+  makes it smaller).
+- `media/<app>/<version>/`, for the apps of our own sources only: a **poster** (a frame of our own run, `poster.png`,
+  or a program's output as text, `poster.txt`) and a short **recording** (20 s of the app with its sound,
+  `recording.mp4`, made in headless Chrome; or a program's output with its times, `recording.cast`, an asciicast v2).
+  Nothing of a game we do not build is recorded.
+
+`.github/workflows/publish.yml` keeps each app's `out/site/` as an artifact, and attaches it to the release
+(`site-<app>.tar.gz`); `.github/workflows/catalogue.yml` takes the release's into `out/site/` and writes the
+catalogue with them (`tools/catalogue.mjs --measured out/site/measured`).
 
 ## Parts
 

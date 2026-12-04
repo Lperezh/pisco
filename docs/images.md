@@ -238,12 +238,14 @@ not have is left out, and it says why. For each app: its base, what it needs (`p
 ([status.md](status.md#levels)) and the command; what a person reads about it (`recipes/<app>/listing.toml`, beside
 the recipe, which a builder ignores; `listings/<app>.toml` for an app that runs with no recipe yet), and the parts of
 an official image with their licences and sources (`parts.toml`): [spec/catalogue.md](spec/catalogue.md). `.github/workflows/catalogue.yml` writes it into `out/site/catalogue/`
-when the recipes change on `main` and when a release is published, and keeps it as the run's artifact `site`, which
-the site's deployment uploads to `https://pisco.rccpr.tech/catalogue/`. The catalogue of `pisco` 0.2.0, on GitHub
+when the recipes change on `main` and when a release is published, keeps it as the run's artifact `site`, and puts it
+on `https://pisco.rccpr.tech/catalogue/` (`cloud/`: `pnpm put`; the variable `PISCO_CLOUD_DEPLOY` = `false` stops it). The catalogue of `pisco` 0.2.0, on GitHub
 Pages, is left as it was for 0.2.x's kits ([spec/catalogue.md](spec/catalogue.md#where)). Without a checkout,
 `pisco search` reads that `index.json` (`catalogue` in `packaging/registry.toml`; `PISCO_CATALOGUE` says another
 URL or file), and the user's own namespaces from their git repositories. When the catalogue cannot be read, it
-reads the official recipes instead. `tests/store.sh` checks the page and `index.json` against the recipes.
+reads the official recipes instead. `tests/store.sh` checks the page and `index.json` against the recipes. When a release's images are published, `tools/publish.sh` also
+measures each one (its first picture or line, its end, what a page fetches) and makes a poster and a short recording of
+it, into `out/site/` ([spec/catalogue.md](spec/catalogue.md#what-a-release-measures)).
 
 ### Cutting a release
 
