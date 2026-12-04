@@ -29,6 +29,25 @@ A host must refuse an `artifactType` it does not know.
 `schemaVersion` 2, `mediaType` OCI's, `artifactType`, `config`, `layers` and the annotations
 `org.opencontainers.image.title` (the app's `name`) and `org.pisco.base` (the base, `base/<name>:<version>`).
 
+### Annotations
+
+A publisher may add annotations to the manifest; they change its digest, not the config, the layers or the tree
+digest. The official images ([distribution.md](distribution.md#the-official-images)) have, from `parts.toml`
+([catalogue.md](catalogue.md#parts)):
+
+| Annotation | Value |
+|---|---|
+| `org.opencontainers.image.source` | the repository its recipe and build scripts are in |
+| `org.opencontainers.image.revision` | the commit it was built from |
+| `org.opencontainers.image.version` | the version of the `pisco` that built it |
+| `org.opencontainers.image.licenses` | its parts' licences, one SPDX expression |
+| `org.opencontainers.image.url` | its entry in the catalogue |
+| `org.pisco.parts` | its parts as a JSON list: each `title`, `version`, `licence`, and its source (`url` and `sha256`, `git` and `commit` or `tag`, or `url` and `ours` for this repository's files) |
+
+A host must not need any of them to run the image.
+
+### Layers
+
 Each layer has the annotation `org.pisco.layer.role`, and `org.opencontainers.image.title`:
 
 <!-- roles -->

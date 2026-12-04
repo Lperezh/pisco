@@ -9,6 +9,9 @@
 #   3. docs/spec/host.md is what tools/gen-host-spec.mjs makes of the sources, and every SW_* variable has a kind
 #   4. every recipe in recipes/ is read (schema 1), in the folder of its name; a recipe with a misspelt key in any of its tables, an unknown
 #      schema, an input pinned twice or a name not in a list is refused
+#   5. the catalogue (docs/spec/catalogue.md): an app's fields are the schema's (catalogue.schema.json), and
+#      tests/catalogue.mjs: what tools/catalogue.mjs writes is the schema's, pisco search reads it, parts.toml is what
+#      the build scripts fetch
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 P=target/release/pisco; fail=0; T=out/spec-test; rm -rf $T; mkdir -p $T
@@ -36,6 +39,10 @@ same "config fields" "$(marked docs/spec/image.md config)" "$(node -e 'console.l
 same "layer roles" "$(marked docs/spec/image.md roles)" "$(grep -ohE '\(ROLE, "[a-z]+"\)|own\("[a-z]+"' crates/pisco/src/build.rs | sed -E 's/.*"([a-z]+)".*/\1/')"
 # an image over HTTP: drive.json's fields are the ones web/image.mjs writes
 same "drive.json fields" "$(marked docs/spec/image.md drive)" "$(node --input-type=module -e 'import { Drive, driveIndex } from "./web/image.mjs"; console.log(Object.keys(driveIndex(new Drive([]), () => "")).join("\n"))')"
+# the catalogue (docs/spec/catalogue.md): its fields are the schema's; what tools/catalogue.mjs writes, and parts.toml
+same "catalogue fields" "$(marked docs/spec/catalogue.md catalogue-app)" "$(node -e 'console.log(Object.keys(JSON.parse(require("fs").readFileSync("docs/spec/catalogue.schema.json")).$defs.app.properties).join("\n"))')"
+same "listing keys" "$(marked docs/spec/catalogue.md listing-keys | tr -d '[]' | sed 's/\..*//')" "$(node --input-type=module -e 'import { LISTING_KEYS } from "./tools/listing.mjs"; console.log(LISTING_KEYS.join("\n"))')"
+PISCO=$P node tests/catalogue.mjs > $T/catalogue.txt 2>&1 || { cat $T/catalogue.txt; fail=1; }
 # sessions (docs/spec/sessions.md): the keys and steps are web/session.mjs's, every session of a recipe is read, and a
 # session with an unknown step, a key that does not go with its step, or no schema is refused
 same "session keys" "$(marked docs/spec/sessions.md session-keys)" "$(node --input-type=module -e 'import { SESSION_KEYS } from "./web/session.mjs"; console.log(SESSION_KEYS.join("\n"))')"

@@ -1,7 +1,8 @@
 # Third-party sources
 
 Our own code is GPL-2.0-or-later (`LICENSE`); what comes from elsewhere keeps its licence. Which licences can
-be combined in one program is in [LICENSING.md](LICENSING.md).
+be combined in one program is in [LICENSING.md](LICENSING.md). What each official image holds, part by part, with
+its licence and the exact source it is built from, is in [`parts.toml`](parts.toml) ([docs/spec/catalogue.md](docs/spec/catalogue.md#parts)).
 
 | Source | Licence | What | How |
 |---|---|---|---|
@@ -17,7 +18,7 @@ be combined in one program is in [LICENSING.md](LICENSING.md).
 | [dxil-spirv](https://github.com/HansKristian-Work/dxil-spirv) | MIT | DXIL to SPIR-V in `tools/dxil-wgsl/dxil2spv.cpp` (our driver over its C API) | build dependency, not in the repository (`~/scratch/deps`) |
 | [naga](https://github.com/gfx-rs/wgpu) (`naga-cli`) | MIT / Apache-2.0 | SPIR-V to WGSL in `tools/shader-prep.mjs` | a tool, not in the repository |
 | [doomgeneric](https://github.com/ozkl/doomgeneric) (Chocolate Doom, id Software's Doom) | GPL-2.0 | `fixtures/doom`: fetched at build time (pinned commit) into `out/doom`, two changes made by `build.sh` | not in the repository |
-| [Freedoom](https://freedoom.github.io/) | BSD-3-Clause | `freedoom1.wad`, downloaded into `out/doom`; frames and a recording of Doom with it in `docs/design/store/` (`media/`, `shots/`) | the WAD is not in the repository; the frames are, under `docs/design/REUSE.toml` |
+| [Freedoom](https://freedoom.github.io/) | BSD-3-Clause | `freedoom1.wad`, downloaded into `out/doom` (sha256 in `fixtures/doom/build.sh`); frames and a recording of Doom with it in `docs/design/store/` (`media/`, `shots/`) | the WAD is not in the repository; the frames are, under `docs/design/REUSE.toml` |
 | [OpenScarlett](https://github.com/californiaAlmonds/OpenScarlett) | MIT | `fixtures/doom/doom_xbox.c` follows the structure of its `tests/scarlett_game/scarlett_platform.cpp` | no code taken; credited in the file |
 | XCL | GPL-2.0-only | the console's D3D12.X device / list slots and arguments, DirectStorage's vtables and request layout, derived-pipeline patch parts, memory windows, in `rt/gdk/d3d12.c`, `rt/xbox-series/d3d12x.c`, `rt/xbox-series/dstorage.c`, `rt/xbox-series/xmem.c` | facts; code written here |
 | [FFmpeg](https://ffmpeg.org) 7.1.5 | LGPL-2.1-or-later (built without `--enable-gpl`) | XMA1 / XMA2 and Opus decoders, downloaded and built by `tools/build-ffmpeg-audio.sh` into `out/ffmpeg` and linked into titles; `rt/gdk/audio_codec.c` wraps them | not in the repository; source fetched at build time (sha256 pinned) |
@@ -44,6 +45,10 @@ be combined in one program is in [LICENSING.md](LICENSING.md).
 | [unkernel](https://github.com/pithings/unkernel) (commit `0d4be49`): its user-mode network stack (`js/core/net.ts`, with `errorText` from `js/core/output.ts`) and Node's socket back end (`js/node/net.ts`) | MIT | `web/third_party/unkernel/net.mjs` and `node-net.mjs`: the Linux title's network in Node (`web/net-node.mjs`, `docs/linux.md`): ARP, DHCP, DNS and the guest's TCP made with this machine's sockets | in the repository, its types stripped and changed as each file's header says |
 | [QEMU](https://www.qemu.org) 11.0.0 | GPL-2.0-only | the oracle of the Linux title (`tools/oracle-qemu`): it boots the kernel `tools/build-linux.sh` builds, and what the programs print there is recorded (`recipes/linux/traces/programs.txt`) | a tool of the machine, not in the repository |
 | [bash](https://www.gnu.org/software/bash/) 5.2.37 | GPL-3.0-or-later | neofetch's shell, and a program of the Linux title in a module of its own (`tools/build-bash.sh`) | fetched and built on the user's machine (sha256 in the script), not in the repository |
+| [fastfetch](https://github.com/fastfetch-cli/fastfetch) 2.71.0 | MIT | the fastfetch app, and a program of the Linux title (`tools/build-fastfetch.sh`) | fetched and built on the user's machine (sha256 in the script and in `parts.toml`), not in the repository; given out in the official images |
+| [neofetch](https://github.com/dylanaraps/neofetch) 7.1.0 | MIT | the neofetch app (`tools/build-neofetch.sh`) | the same |
+| [Perl](https://www.perl.org) 5.44.0 and [cowsay](https://github.com/cowsay-org/cowsay) 3.8.4 | GPL-1.0-or-later OR Artistic-1.0-Perl; GPL-3.0-only | the cowsay app, and programs of the Linux title (`tools/build-cowsay.sh`) | the same |
+| [musl](https://musl.libc.org) 1.2.5 | MIT | the C library every Linux program of ours is linked with (`packaging/toolchain.lock`) | built on the user's machine from its pinned source; linked into the official images' Linux programs |
 | [Alpine Linux](https://alpinelinux.org) 3.24.4 (`alpine:3.24.4` on Docker Hub, linux/amd64 and linux/arm64) | GPL-2.0-only (busybox), MIT (musl), each package's own | the container of `recipes/alpine` and the native baseline of [docs/research/tabc-poc.md](docs/research/tabc-poc.md): pulled by `tools/tabc-poc/pull.py` into `out/tabc-poc` and made an initramfs | not in the repository |
 | [tabc](https://github.com/fzakaria/tabc) 1.0.0, with [unkernel](https://github.com/pithings/unkernel) 0.2.0-261125-cec0a49 in it; Alpine's `qemu-x86_64` 11.0.3-r0 | MIT; GPL-2.0 (unkernel's kernel, QEMU) | what `tools/tabc-poc/bench.mjs` compares PISCO with; tabc's list of Chrome flags (`internal/supervisor/chrome.go`) is repeated there, so both sides start Chrome alike | tools, not in the repository |
 | [tabc](https://github.com/fzakaria/tabc) 1.0.0 (`8b7e792`), changed: `tools/tabc-pisco/tabc.patch` (an amd64 image allowed, `page/pisco.js`, the supervisor's `pisco/` route, binfmt_misc registered by its init) | MIT (the patch is under tabc's licence) | tabc with PISCO in it ([docs/research/tabc-pisco.md](docs/research/tabc-pisco.md)): `tools/tabc-pisco/setup.sh` clones tabc, applies the patch and builds it | the patch only; tabc is fetched |

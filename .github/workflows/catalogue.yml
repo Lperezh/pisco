@@ -1,35 +1,30 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The catalogue on GitHub Pages (the gh-pages branch's catalogue/: index.html and index.json, which pisco search reads
-# without a checkout), from the official recipes and the listed sources (tools/catalogue.mjs): when they change on
-# main, and when a release is published (the images it lists are that release's). One writer of gh-pages at a time,
-# with changelog.yml and progress.yml. A prerelease (the experimental Bun host's) changes nothing here.
+# The catalogue (tools/catalogue.mjs: index.html and index.json, which pisco search reads without a checkout), from the
+# official recipes and the listed sources: when they change on main, and when a release is published (the images it
+# lists are that release's). It is written into out/site/catalogue/, the site's /catalogue/, and kept as this run's
+# artifact `site`, which the site's deployment (cloud/) uploads to https://pisco.rccpr.tech/catalogue/
+# (docs/spec/catalogue.md#where). Nothing is written to gh-pages any more: the catalogue there is pisco 0.2.0's, left as
+# it is for 0.2.x's kits. A prerelease (the experimental Bun host's) changes nothing here.
 name: catalogue
 on:
   push:
     branches: [main]
-    paths: ['recipes/**', 'sources.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', '.github/workflows/catalogue.yml']
+    paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', '.github/workflows/catalogue.yml']
   release:
     types: [published]
   workflow_dispatch:
 permissions:
-  contents: write
-concurrency: { group: gh-pages, cancel-in-progress: false }
+  contents: read
+concurrency: { group: "catalogue-${{ github.ref }}", cancel-in-progress: true }
 jobs:
-  page:
+  site:
     if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }   # the history: the day each level last changed (tools/listing.mjs)
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: node tools/catalogue.mjs --out site/catalogue
-      - uses: actions/checkout@v4
-        with: { ref: gh-pages, path: pages }
-      - name: publish when it changed
-        run: |
-          mkdir -p pages/catalogue && cp site/catalogue/* pages/catalogue/
-          cd pages
-          git add -A
-          if git diff --cached --quiet; then echo "no change"; exit 0; fi
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "catalogue for ${GITHUB_SHA::7}"
-          git push
+      - run: node tools/catalogue.mjs --out out/site/catalogue
+      - uses: actions/upload-artifact@v4
+        with: { name: site, path: out/site/, if-no-files-found: error }

@@ -6,8 +6,10 @@
 #                                     those packaging/registry.toml's [unpublished] leaves out (it says why)
 #   tools/publish.sh --setup <app>    the tools/setup-toolchain.sh steps that making its inputs needs
 #   tools/publish.sh <app>...         each app's inputs made (by the script its recipe names), its image built by
-#                                     pisco build, run once (what it prints must be what the app is known to print:
-#                                     check; an image that does not run is not pushed), pushed to
+#                                     pisco build and given the annotations of its parts' licences and sources
+#                                     (parts.toml, tools/parts.mjs: an app whose parts are not all said there is
+#                                     refused before anything is built), run once (what it prints must be what the
+#                                     app is known to print: check; an image that does not run is not pushed), pushed to
 #                                     <registry>/<app>:<pisco's version> and :latest, then pulled back into an empty
 #                                     store, which checks every blob
 # Environment: PISCO_REGISTRY (default: packaging/registry.toml's images), the credentials pisco push takes
@@ -67,7 +69,7 @@ check() { local app=$1 image=$2 log=out/publish/$1.run.log
 case ${1:-} in
   --list) cargo build -q --release -p pisco; list; exit 0 ;;
   --setup) setup "$2"; exit 0 ;;
-  ''|-*) sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  ''|-*) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 cargo build -q --release -p pisco -p pisco-lifter
 version=$("$P" --version | sed -n 's/^pisco //p')
@@ -75,10 +77,13 @@ registry=${PISCO_REGISTRY:-$(sed -n 's/^images = "\(.*\)"$/\1/p' packaging/regis
 mkdir -p out/publish; apps=$(list)
 for app in "$@"; do
   grep -qx "$app" <<< "$apps" || { echo "tools/publish.sh: $app is not one of the apps published (tools/publish.sh --list)" >&2; exit 1; }
+  # what it gives out, and under which licences: each part's licence and exact source (docs/spec/catalogue.md#parts)
+  node tools/parts.mjs check "$app" || { echo "tools/publish.sh: $app: its parts, their licences and sources are not all in parts.toml: not published" >&2; exit 1; }
   t0=$(date +%s)
   echo "== $app: its inputs"; make_inputs "$app"
   echo "== $app: pisco build"; rm -rf "out/publish/$app"
   "$P" build "recipes/$app" --out "out/publish/$app" 2> "out/publish/$app.build.log" > /dev/null || { tail -20 "out/publish/$app.build.log"; exit 1; }
+  PISCO_VERSION=$version node tools/parts.mjs annotate "out/publish/$app" "$app" > /dev/null
   echo "== $app: run"
   check "$app" "out/publish/$app" || { echo "tools/publish.sh: $app: its image does not run as it should, and is not pushed (out/publish/$app.run.log):" >&2; tail -5 "out/publish/$app.run.log" >&2; exit 1; }
   for tag in "$version" latest; do

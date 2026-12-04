@@ -11,9 +11,10 @@ images = "ghcr.io/yhozen/pisco"
 # PISCO_OFFICIAL_SOURCE says another.
 source = "https://github.com/Yhozen/pisco.git"
 
-# the catalogue (tools/catalogue.mjs, published by .github/workflows/catalogue.yml): pisco search reads it when there
-# is no checkout. PISCO_CATALOGUE says another (a URL, or a file).
-catalogue = "https://yhozen.github.io/pisco/catalogue/index.json"
+# the catalogue (tools/catalogue.mjs; .github/workflows/catalogue.yml makes it, the site's deployment uploads it):
+# pisco search reads it when there is no checkout. PISCO_CATALOGUE says another (a URL, or a file). pisco 0.2.x's kits
+# name https://yhozen.github.io/pisco/catalogue/index.json, which stays as 0.2.0 left it (docs/spec/catalogue.md#where)
+catalogue = "https://pisco.rccpr.tech/catalogue/index.json"
 
 # the store on the web (rung 1): the one origin, besides PISCO's own on this computer, that `pisco serve` answers
 # (GET /v1/version only: is PISCO here, and which version; docs/spec/local.md). PISCO_STORE says another.
