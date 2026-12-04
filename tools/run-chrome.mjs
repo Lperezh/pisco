@@ -78,7 +78,7 @@ ws.onmessage = (e) => {
 };
 ws.onopen = () => {
   send('Runtime.enable');
-  url = `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
+  url = `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   send('Page.navigate', { url });
   // SHOTS_AT=<s>,<s>...: the page then, as <SHOTS (default shot)>-<s>.png
   for (const t of (process.env.SHOTS_AT || '').split(',').filter(Boolean)) setTimeout(() => { timed.set(++id, `${process.env.SHOTS || 'shot'}-${t}.png`); ws.send(JSON.stringify({ id, method: 'Page.captureScreenshot', params: { format: 'png' } })); }, +t * 1000);

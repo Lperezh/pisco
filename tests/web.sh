@@ -5,6 +5,8 @@
 #   2. each image runs in headless Chrome from that tree, served as plain files (tools/serve.mjs knows nothing of
 #      images there), and prints what it prints from its own folder (its drive below /c/); one that draws (Doom)
 #      must present a frame that is not one colour
+#   3. with doom and a program among them (cowsay, else fastfetch): tests/player.mjs, the player embedded in a page
+#      and driven through every state (docs/player.md)
 # The images: the arguments, or WEB_IMAGES, or those of hello32, linux-hello, fastfetch, cowsay and doom that
 # `pisco pull ghcr.io/yhozen/pisco/<app>:<version>` put in the store (PISCO_HOME, default ~/.pisco). Skipped without.
 set -uo pipefail
@@ -37,4 +39,11 @@ for img in "${images[@]}"; do
   if [ -s $T/$app-tree.txt ] && cmp -s $T/$app-folder.txt $T/$app-tree.txt; then echo "$app: from the tree as from its folder ($(wc -l < $T/$app-tree.txt) lines)"
   else echo "$app: from the tree, something else (< folder, > tree):"; diff $T/$app-folder.txt $T/$app-tree.txt | head -6; fail=1; fi
 done
+# 3. the player, embedded
+draw=""; text=""
+for img in "${images[@]}"; do case $(basename "$img") in doom) draw=doom ;; cowsay) text=cowsay ;; fastfetch) [ -z "$text" ] && text=fastfetch ;; esac; done
+if [ -n "$draw" ] && [ -n "$text" ]; then
+  if node tests/player.mjs $T/a $draw $text > $T/player.txt 2>&1; then echo "the player: $(grep -c '^ok' $T/player.txt) checks ($(grep -o 'doom: first picture [0-9]* ms' $T/player.txt | head -1) after the click)"
+  else echo "the player: $(grep -c '^FAIL' $T/player.txt) failed ($T/player.txt):"; grep '^FAIL' $T/player.txt | head -5; fail=1; fi
+else echo "the player: not checked (it needs doom and cowsay or fastfetch among the images)"; fi
 exit $fail

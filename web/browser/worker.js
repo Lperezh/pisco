@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// One guest thread. Output and exit go through a BroadcastChannel: the page reads it, whichever worker writes.
+// One guest thread. Output and exit go through a BroadcastChannel (the page's own, `channel`): the page reads it,
+// whichever worker writes.
 // The app's files come from its folder's URL (`dir`), or for an app image from its drive (`drive`: the file layers,
 // served by tools/serve.mjs) where its folder is `folder` (web/image.mjs), or, for an image exported for a web server, its
 // drive.json (`driveIndex`): what is on the drive is answered here, and a file is read from `files` by its sha256.
@@ -7,12 +8,12 @@ import { loadSide } from '../side.mjs';
 import { driveName, Drive } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
-const bus = new BroadcastChannel('pisco');
-bus.onmessage = (e) => { if (e.data.stop) close(); };
+let bus = null;
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
 // A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 2 = claimed.
 onmessage = (e) => {
   const { pool } = e.data;
+  if (!bus) { bus = new BroadcastChannel(e.data.channel || 'pisco'); bus.onmessage = (m) => { if (m.data.stop) close(); }; }
   if (pool && pool.slot >= 0) {
     const { ctl, slot } = pool, at = slot * 4;
     Atomics.store(ctl, at, 1);
@@ -28,7 +29,8 @@ function run(d) {
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
   const dec = new TextDecoder(), enc = new TextEncoder();
   const text = (p, n) => dec.decode(new Uint8Array(memory.buffer, p, n).slice());
-  const exit = (code) => { bus.postMessage({ exit: code }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
+  // (crash: what went wrong, when the host ended the app rather than the app itself)
+  const exit = (code, crash) => { bus.postMessage({ exit: code, ...(crash ? { crash } : {}) }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
   const argv = ['app.wasm', ...args], envv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
   const strings = (list, ptrs, buf) => { let p = buf; list.forEach((s, i) => { dv().setUint32(ptrs + 4 * i, p, true); const b = enc.encode(s + '\0'); u8().set(b, p); p += b.length; }); return 0; };
   const sizes = (list, a, b) => { dv().setUint32(a, list.length, true); dv().setUint32(b, list.reduce((n, s) => n + enc.encode(s).length + 1, 0), true); return 0; };
@@ -89,7 +91,7 @@ function run(d) {
     return answers.get(key);
   };
   const host = {
-    fault: (kind, a) => { bus.postMessage({ out: `pisco: ${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}\n` }); exit(120); },
+    fault: (kind, a) => { const why = `${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`; bus.postMessage({ out: `pisco: ${why}\n` }); exit(120, why); },
     now_us: () => clock() * 1000,
     read_file: (name, nlen, off, len, dst) => {
       const f = file(text(name, nlen)); if (!f) return 0;
@@ -154,7 +156,7 @@ function run(d) {
     const parked = new Map();
     host.co_switch = new WebAssembly.Suspending((from, to, begin, dead) => {
       const mine = new Promise((resolve) => { if (!dead) parked.set(from, resolve); });   // (a task that died is never resumed: its stack is dropped)
-      if (begin) coEntry(to).catch((err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123); });
+      if (begin) coEntry(to).catch((err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err)); });
       else { const go = parked.get(to); if (!go) throw new Error(`machine: task ${to} is not waiting`); parked.delete(to); go(); }
       return mine;
     });
@@ -164,12 +166,12 @@ function run(d) {
     setInstance(instance);
     coEntry = WebAssembly.promising(instance.exports.rt_co_entry);
     for (const [n, bytes] of side) loadSide(bytes, instance, memory, n);   // its programs in modules of their own
-    WebAssembly.promising(instance.exports._start)().then(() => exit(0), (err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123); });
+    WebAssembly.promising(instance.exports._start)().then(() => exit(0), (err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err)); });
     return;
   }
   try {
     if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }
     else if (tid === 0) { instance.exports._start(); exit(0); }
     else instance.exports.wasi_thread_start(tid, start);
-  } catch (err) { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123); }
+  } catch (err) { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err)); }
 }

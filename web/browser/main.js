@@ -21,7 +21,8 @@ import { fetchImage, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
-const bus = new BroadcastChannel('pisco');
+// the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
+const channel = `pisco-${crypto.randomUUID()}`, bus = new BroadcastChannel(channel);
 const workers = [];
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
@@ -112,7 +113,7 @@ function render() {
     if (document.body.classList.contains('text')) scrollTo(0, document.body.scrollHeight);
   });
 }
-const log = (s) => { console.log(s); print(s + '\n'); };
+const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); };   // (the page's own lines: in a crash's report too)
 const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
@@ -151,7 +152,9 @@ async function startAudio(addr) {
     await ctx.audioWorklet.addModule(new URL('audio-worklet.js', import.meta.url));
     const node = new AudioWorkletNode(ctx, 'pisco-ring', { outputChannelCount: [2] });
     node.port.postMessage({ buffer: memory.buffer, addr });
-    node.connect(ctx.destination);
+    audioCtx = ctx; gain = ctx.createGain(); applyVolume(); node.connect(gain).connect(ctx.destination);
+    // a frame may play when the click was on the page around it (allow="autoplay"); otherwise its first key or click here
+    ctx.onstatechange = soundState; soundState();
     if (ctx.state !== 'running') { const resume = () => ctx.resume(); addEventListener('keydown', resume, { once: true }); addEventListener('pointerdown', resume, { once: true }); }
   } catch (e) { log(`audio: ${e.message}`); }
   if (capture) {
@@ -269,21 +272,113 @@ async function openStore(key) {
 function persist(m) {
   storeQueue = storeQueue.then(async () => {
     if (!storeDir) return;
-    if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); }
+    if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); tell('save', { name: m.save.name, bytes: m.save.data.length, where: 'opfs' }); }
     else { await storeDir.removeEntry(encodeURIComponent(m.remove)).catch(() => {}); console.log(`storage: removed ${m.remove}`); }
   }).catch((e) => log(`storage: ${e.message}`));
 }
+
+// ---- the player: what it tells the page around it, and takes from it (docs/player.md). Messages go to the parent
+// frame of the same origin (and as a `pisco` event on this window), each { player: 1, type, ... } ----
+const PLAYER = 1, version = document.querySelector('meta[name="pisco-version"]')?.content || null;
+const tell = (type, fields = {}) => {
+  const m = { player: PLAYER, type, ...fields };
+  if (window.parent !== window) window.parent.postMessage(m, location.origin);
+  dispatchEvent(new CustomEvent('pisco', { detail: m }));
+};
+const player = { state: 'idle', t0: 0, bytes: 0, total: null, firstFrame: false, ended: false, recent: [], size: null, keyboard: null };
+let stateTimer = null;
+function setState(s) { player.state = s; document.body.dataset.state = s; clearTimeout(stateTimer); stateTimer = null; tell('state', { state: s, bytes: player.bytes, total: player.total }); }
+// what the page and its workers read, counted as it comes; said at most ten times a second while it starts
+function counted(n) {
+  player.bytes += n;
+  if (!stateTimer && player.state !== 'idle') stateTimer = setTimeout(() => { stateTimer = null; tell('state', { state: player.state, bytes: player.bytes, total: player.total }); }, 100);
+}
+const fetchFile = (u) => fetch(u).then((r) => { r.clone().arrayBuffer().then((b) => counted(b.byteLength), () => {}); return r; });
+function firstFrame(fields) {
+  if (player.firstFrame || player.ended) return;
+  player.firstFrame = true; tell('first-frame', { ms: Math.round(performance.now() - player.t0), ...fields }); setState('running');
+  poster.hidden = true; if (document.hasFocus()) keyboard(true);
+}
+function screenSize(width, height) {
+  if (player.size?.width === width && player.size?.height === height) return;
+  player.size = { width, height }; tell('size', { kind: 'screen', width, height });
+}
+// a line printed: kept for a crash's report; a program's first line is its first frame
+function printed(l) { player.recent.push(l); if (player.recent.length > 40) player.recent.shift(); if (!drawn && l.trim() && player.state === 'starting') firstFrame({ line: l }); }
+let drawn = false;   // (an app that draws, web/image.mjs's settings: its first frame is its first picture, not a line)
+function report(code, why) {
+  return [`pisco ${version || '(a development page)'}: ${q.get('app') || q.get('image') || q.get('wasm') || ''} stopped${code !== undefined ? `, exit ${code}` : ''}${why ? `: ${why}` : ''}`,
+    `after ${((performance.now() - player.t0) / 1000).toFixed(1)} s; ${navigator.userAgent}`, `gpu: ${gpuName || 'none'}`, '', ...player.recent.slice(-20)].join('\n');
+}
+function ended(code, crash) {
+  if (player.ended) return; player.ended = true;
+  const ms = Math.round(performance.now() - player.t0), last = crash || [...player.recent].reverse().find((l) => l.trim()) || '';
+  if (crash) tell('crash', { code, line: last, report: report(code, crash), ms }); else tell('exit', { code, ms });
+  setState(crash ? 'crashed' : 'ended');
+}
+function unsupported(what, message) {
+  player.ended = true; tell('unsupported', { what, message }); setState('unsupported');
+  status.textContent = message; startButton.hidden = true; poster.hidden = false; poster.dataset.why = message;
+}
+// the keyboard: the app has it while this frame has the focus. One rule for Esc: a short press is the app's; held
+// for a second it gives the keyboard back (and the pointer, and leaves full screen). In full screen the page, when it
+// is the top one, locks the keyboard so that the browser lets a short Esc through (a frame cannot: the page around
+// it does that, docs/player.md)
+function keyboard(captured, why) { if (player.keyboard === captured) return; player.keyboard = captured; tell('keyboard', { captured, ...(why ? { why } : {}) }); }
+function releaseKeyboard(why) {
+  keyboard(false, why);
+  if (document.pointerLockElement) document.exitPointerLock();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  document.activeElement?.blur?.(); if (window.parent !== window) window.parent.focus(); else window.blur();
+}
+let escHeld = null;
+addEventListener('keydown', (e) => { if (e.code === 'Escape' && !e.repeat && player.state === 'running') escHeld = setTimeout(() => releaseKeyboard('esc'), 1000); }, true);
+addEventListener('keyup', (e) => { if (e.code === 'Escape') { clearTimeout(escHeld); escHeld = null; } }, true);
+addEventListener('focus', () => { if (player.state === 'running') keyboard(true); });
+addEventListener('blur', () => { if (player.keyboard) keyboard(false); });
+document.addEventListener('fullscreenchange', () => {
+  if (window.top !== window || !navigator.keyboard?.lock) return;
+  if (document.fullscreenElement) navigator.keyboard.lock(['Escape']).catch(() => {}); else navigator.keyboard.unlock();
+});
+// sound: a gain between the app's mixer and the speakers; muted or not, and its volume, as the page around says
+let audioCtx = null, gain = null, muted = q.get('mute') === '1', volume = q.has('volume') ? +q.get('volume') : 1;
+const applyVolume = () => { if (gain) gain.gain.value = muted ? 0 : volume; };
+const soundState = () => tell('sound', { state: audioCtx.state, muted, volume });
+// stop and restart load the page again (every worker and the GPU's work end with it): what the app saved is written first
+function again(start, args) {
+  const p = new URLSearchParams(location.search); p.set('autostart', start ? '1' : '0');
+  if (args !== undefined) p.set('args', args);
+  storeQueue.then(() => location.replace(`${location.pathname}?${p}`));
+}
+let nextArgs = null;
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (e.source !== window.parent || e.origin !== location.origin || !m || m.player === undefined) return;
+  if (m.player !== PLAYER) { console.log(`player: a message of version ${m.player}; this player speaks ${PLAYER}`); return; }
+  const args = m.args === undefined ? undefined : Array.isArray(m.args) ? m.args.join(' ') : String(m.args);
+  if (m.type === 'args') nextArgs = args;
+  else if (m.type === 'start') { if (args !== undefined) nextArgs = args; start(); }
+  else if (m.type === 'stop') again(false, nextArgs ?? undefined);
+  else if (m.type === 'restart') again(true, args ?? nextArgs ?? undefined);
+  else if (m.type === 'release-keyboard') releaseKeyboard('page');
+  else if (m.type === 'mute') { muted = m.muted !== false; applyVolume(); if (audioCtx) soundState(); }
+  else if (m.type === 'volume') { volume = Math.max(0, Math.min(1, +m.volume || 0)); applyVolume(); if (audioCtx) soundState(); }
+});
 
 bus.onmessage = (e) => {
   const m = e.data;
   if (m.out !== undefined) {
     print(m.out); line += m.out;
-    const parts = line.split('\n'); line = parts.pop(); for (const l of parts) console.log(l);
+    const parts = line.split('\n'); line = parts.pop(); for (const l of parts) { console.log(l); printed(l); }
+    if (line && !drawn && player.state === 'starting') firstFrame({ line });   // (a prompt without its line break)
   }
+  if (m.fetched !== undefined) counted(m.fetched);
   if (m.refill !== undefined) startPooled(m.refill);
   if (m.gpu !== undefined) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
-    startBackend({ memory, ring: m.gpu, device, canvas, dir, log, onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot }).then((s) => {
+    drawn = true;
+    startBackend({ memory, ring: m.gpu, device, canvas, dir, log, onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
+      fetchFile, onPresent: (f) => { screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
     });
@@ -293,42 +388,77 @@ bus.onmessage = (e) => {
   if (m.input !== undefined) startInput(m.input);
   if (m.win32input !== undefined) startWin32Input(m.win32input);
   if (m.console !== undefined) startConsole(m.console);
-  if (m.exit !== undefined) {
+  if (m.exit !== undefined && !player.ended) {
     status.textContent = `exit ${m.exit}`; document.title = `exit ${m.exit}`;
-    if (line) console.log(line);
+    if (line) { console.log(line); printed(line); }
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
-    storeQueue.then(() => { console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    storeQueue.then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
-if (!crossOriginIsolated) { status.textContent = 'not cross-origin isolated: shared memory is unavailable'; console.log('pisco exit 125'); }
-else {
-  // the GPU first: what it can do is known before the app asks
-  try {
-    const adapter = navigator.gpu && await navigator.gpu.requestAdapter();
-    if (adapter) {
+
+// ---- before anything is fetched: what the browser lacks. Shared memory needs cross-origin isolation; an app that
+// draws needs WebGPU (its config says so: web/image.mjs; &needs=webgpu, before the config is read); a machine's app
+// needs JSPI ----
+const needsSay = { isolation: 'This page is not cross-origin isolated (COOP and COEP), so it has no shared memory: no app can run in it.',
+  webgpu: 'This app draws with WebGPU, which this browser does not have (or has turned off).', jspi: 'This app needs WebAssembly JSPI, which this browser does not have.' };
+let adapter = null, gpuName = '', starting = false;
+const gpuP = (async () => {
+  try { adapter = navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch (err) { log(`gpu: ${err.message}`); }
+  if (adapter) gpuName = `${adapter.info?.vendor || ''} ${adapter.info?.architecture || ''} ${adapter.info?.description || ''}`.trim();
+  return adapter;
+})();
+const imageUrl = q.get('image') ? new URL(q.get('image'), location.href).href
+  : q.get('app') && version ? new URL(`../../images/${encodeURIComponent(q.get('app'))}/${version}/`, location.href).href : null;
+async function start() {
+  if (starting || player.ended) return; starting = true;
+  player.t0 = performance.now(); startButton.hidden = true;
+  setState('checking');
+  if (!crossOriginIsolated) { unsupported('isolation', needsSay.isolation); console.log('pisco exit 125'); return; }
+  await gpuP;
+  if (!adapter && q.get('needs')?.split(',').includes('webgpu')) { unsupported('webgpu', needsSay.webgpu); console.log('pisco exit 125'); return; }
+  // an app image: its documents first (index.json, the manifest, the config: a few kB), then what the app needs is known
+  if (q.get('app') && !version) log('image: ?app= needs the page as tools/web-export.mjs writes it (play/<version>/); ?image=<url> otherwise');
+  let image = null;
+  if (imageUrl || q.get('app')) {
+    image = imageUrl ? await fetchImage(imageUrl, { onBytes: counted }).catch((e) => { log(e.message); return null; }) : null;
+    if (!image) { ended(125, `the image could not be read: ${player.recent.at(-1) || 'no image'}`); console.log('pisco exit 125'); return; }
+    if (image.settings.draws && !adapter) { unsupported('webgpu', needsSay.webgpu); console.log('pisco exit 125'); return; }
+    if (image.config.os === 'microvm' && typeof WebAssembly.Suspending !== 'function') { unsupported('jspi', needsSay.jspi); console.log('pisco exit 125'); return; }
+  }
+  try { await run(image); } catch (err) { log(`pisco: ${err.message}`); ended(125, err.message); console.log('pisco exit 125'); }
+}
+async function run(image) {
+  setState('fetching');
+  // the GPU: what it can do is known before the app asks
+  if (adapter) {
+    try {
       const want = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage'].filter((f) => adapter.features.has(f));
       device = await adapter.requestDevice({ requiredFeatures: want });
       device.lost.then((i) => log(`gpu: device lost: ${i.message}`));
-      console.log(`gpu: ${adapter.info?.vendor || ''} ${adapter.info?.architecture || ''} ${adapter.info?.description || ''} features: ${want.join(' ') || 'none'}`);
-    } else log('gpu: WebGPU is not available in this browser');
-  } catch (err) { log(`gpu: ${err.message}`); }
-  // an app image: its module, its drive (the file layers, served below <image>/c/) and its settings (exe, registry)
-  const version = document.querySelector('meta[name="pisco-version"]')?.content;
-  const imageUrl = q.get('image') ? new URL(q.get('image'), location.href).href
-    : q.get('app') && version ? new URL(`../../images/${encodeURIComponent(q.get('app'))}/${version}/`, location.href).href : null;
-  if (q.get('app') && !version) log('image: ?app= needs the page as tools/web-export.mjs writes it (play/<version>/); ?image=<url> otherwise');
-  const image = imageUrl ? await fetchImage(imageUrl).catch((e) => { log(`image: ${e.message}`); return null; }) : null;
-  if ((q.get('image') || q.get('app')) && !image) { console.log('pisco exit 125'); throw new Error('no image'); }
-  // a machine's programs lifted ahead of time (the config's `lifted`, by the sha256 of their image): fetched and compiled
-  // beside the title's module, loaded by the worker when the machine first meets one (worker.js host.program_image)
-  const liftedP = Promise.all(Object.entries(image?.config.lifted || {}).map(async ([sha, d]) => [sha, await WebAssembly.compile(await image.blob(d))]));
-  const module = await WebAssembly.compile(image ? await image.wasm() : await (await fetch(q.get('wasm'))).arrayBuffer());
-  const lifted = new Map(await liftedP);
+      console.log(`gpu: ${gpuName} features: ${want.join(' ') || 'none'}`);
+    } catch (err) { log(`gpu: ${err.message}`); }
+  } else log('gpu: WebGPU is not available in this browser');
+  // the image's drive (drive.json, or below <image>/c/) and its modules; the most it can read is said as `total`
+  let wasm, lifted = [], side = [];
+  if (image) {
+    await image.loadDrive();
+    const modules = [image.module, ...image.manifest.layers.filter((l) => l !== image.module && l.mediaType === image.module.mediaType && Object.values({ ...image.config.lifted, ...image.config.side }).includes(l.digest))];
+    player.total = player.bytes + modules.reduce((n, l) => n + l.size, 0) + (image.driveIndex ? image.driveIndex.entries.reduce((n, e) => n + (e.size || 0), 0) : 0);
+    tell('state', { state: 'fetching', bytes: player.bytes, total: player.total });
+    // a machine's programs lifted ahead of time (the config's `lifted`, by the sha256 of their image), and its programs
+    // in modules of their own (`side`): fetched beside the title's module
+    [wasm, lifted, side] = await Promise.all([image.wasm(), Promise.all(Object.entries(image.config.lifted || {}).map(async ([sha, d]) => [sha, await image.blob(d)])),
+      Promise.all(Object.entries(image.config.side || {}).map(async ([n, d]) => [n, (await image.blob(d)).buffer]))]);
+  } else wasm = await (await fetchFile(q.get('wasm'))).arrayBuffer();
+  setState('compiling');
+  const [module, compiledLifted] = await Promise.all([WebAssembly.compile(wasm), Promise.all(lifted.map(async ([sha, b]) => [sha, await WebAssembly.compile(b)]))]);
+  setState('starting');
+  drawn = !!image?.settings.draws;
   if (image) {
     drive = image.drive; folder = image.settings.folder;
-    // the GPU back end's own reads (shaders) by URL: below <image>/c/, or for a drive.json a URL the worker answers
+    // the GPU back end's own reads (shaders) by URL: below <image>/c/, or for a drive.json a file by its hash
     if (drive) dir = drive + folder.split('/').map(encodeURIComponent).join('/') + '/';
     else { const d = Drive.fromIndex(image.driveIndex); dir = (rel) => { const h = d.sha256(driveName(rel, folder)); return h ? image.files + h : null; }; }
     console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''})`);
@@ -336,17 +466,18 @@ else {
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
   memory = new WebAssembly.Memory({ initial: 1024, maximum: 65536, shared: true });
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
-  const given = (q.get('args') || '').split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
+  const argText = nextArgs ?? q.get('args') ?? '';
+  const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL));
   const env = { ...(image ? image.settings.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
   if (q.get('trace')) env.SW_TRACE = q.get('trace');
   // a Linux app: the page is its terminal, as wide as the text area (&SW_TTY=0: its output is a pipe instead)
+  if (image && !image.settings.draws) document.body.classList.add('text');
   if (image?.settings.text) {
-    document.body.classList.add('text');
     const probe1 = document.createElement('span'); probe1.textContent = 'M'.repeat(50); out.append(probe1); const w = probe1.getBoundingClientRect().width / 50; probe1.remove();
     if (env.SW_TTY === undefined) env.SW_TTY = `${Math.max(40, Math.min(240, Math.floor(out.clientWidth / (w || 8.4))))}x40`;
-    const [cols, rows] = env.SW_TTY.split('x').map(Number); if (cols && rows) { term.cols = cols; term.rows = rows; }
+    const [cols, rows] = env.SW_TTY.split('x').map(Number); if (cols && rows) { term.cols = cols; term.rows = rows; tell('size', { kind: 'terminal', cols, rows }); }
   }
   if (q.get('pace') === 'off') env.SW_PACE = 'off';
   if (env.SW_CONSOLE === undefined) env.SW_CONSOLE = 'tty';   // a machine's console: someone may type (rt/microvm-x64)
@@ -354,9 +485,8 @@ else {
   try { store = await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
-  // a machine's programs in modules of their own (rt/microvm-x64): fetched here, loaded by the worker (web/side.mjs)
-  const side = image?.config.side ? await Promise.all(Object.entries(image.config.side).map(async ([n, d]) => [n, (await image.blob(d)).buffer])) : [];
-  boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store, t0: performance.timeOrigin, kernel, programs, side, lifted };
+  boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
+    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel };
   for (let i = 0; i < POOL; i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
@@ -375,4 +505,20 @@ else {
     w.postMessage(data);
   };
   startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 } });
+}
+
+// ---- idle: a poster (&poster=<url>) and a start button until a click or a `start` message; the developer's page
+// (?image=, ?wasm=) starts at once, as before, and so does any page with &autostart=1 ----
+const poster = document.getElementById('poster'), startButton = document.getElementById('start');
+if (q.get('poster')) { const img = document.createElement('img'); img.src = new URL(q.get('poster'), location.href).href; img.alt = ''; poster.prepend(img); }
+if (q.get('embed') === '1') document.body.classList.add('embed');
+startButton.addEventListener('click', () => start());
+tell('ready', { version, app: q.get('app') || null, embed: q.get('embed') === '1' });
+setState('idle');
+if (!crossOriginIsolated) { status.textContent = needsSay.isolation; unsupported('isolation', needsSay.isolation); console.log('pisco exit 125'); }
+else {
+  // said at once, before a click, when the page around has told what the app needs and the browser lacks it
+  gpuP.then((a) => { if (!a && q.get('needs')?.split(',').includes('webgpu')) unsupported('webgpu', needsSay.webgpu); });
+  const auto = q.get('autostart') ?? (q.get('image') || q.get('wasm') ? '1' : '0');
+  if (auto === '1') start(); else { poster.hidden = false; status.textContent = 'ready'; }
 }

@@ -59,8 +59,11 @@ export function settings(config) {
     if (config.run.initrd) env.SW_INITRD = config.run.initrd.split('/').filter(Boolean).join('/');
     if (config.run.cmdline) env.SW_CMDLINE = config.run.cmdline;
   }
-  // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console)
-  return { name: config.name, text: linux, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env };
+  // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console.
+  // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
+  // and the PS5's apps always draw, with no display of their own: docs/player.md)
+  const draws = linux ? false : config.os === 'windows' ? !!config.run.display : true;
+  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {
@@ -239,8 +242,13 @@ export async function fetchImage(url, { onBytes = () => {} } = {}) {
   const desc = manifestOf(index), manifest = JSON.parse(utf8.decode(await get(blobPath(desc.digest), desc.digest)));
   const { module } = checkManifest(manifest);
   const config = checkConfig(JSON.parse(utf8.decode(await get(blobPath(manifest.config.digest), manifest.config.digest))));
-  const driveIndex = await get('drive.json').then((b) => JSON.parse(utf8.decode(b)), (e) => { if (/: 404$/.test(e.message)) return null; throw e; });
-  const files = driveIndex ? new URL('../../../files/sha256/', base).href : null;
-  return { url: base, digest: desc.digest, manifest, config, settings: settings(config), module, driveIndex, files, drive: driveIndex ? null : `${base}c/`,
+  // the rest when it is wanted (after the page has checked what the app needs): the drive, the modules
+  const image = { url: base, digest: desc.digest, manifest, config, settings: settings(config), module, driveIndex: null, files: null, drive: null,
     wasm: () => get(blobPath(module.digest), module.digest), blob: (digest) => get(blobPath(digest), digest) };
+  image.loadDrive = async () => {
+    image.driveIndex = await get('drive.json').then((b) => JSON.parse(utf8.decode(b)), (e) => { if (/: 404$/.test(e.message)) return null; throw e; });
+    if (image.driveIndex) image.files = new URL('../../../files/sha256/', base).href; else image.drive = `${base}c/`;
+    return image;
+  };
+  return image;
 }
