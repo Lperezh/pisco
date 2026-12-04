@@ -60,7 +60,10 @@ Imports of a Windows or console app that nothing implements become stubs that lo
 - **Lifter** (`crates/lifter`): functions from the exception table (a PE's `.pdata`, an ELF's `.eh_frame`), symbols
   where there are some, call targets, code pointers in data, jump tables, and landing pads from the
   language-specific exception data (GCC/LLVM LSDA, C scope tables, MSVC's FH3 and FH4). It reports what it could
-  not lift.
+  not lift. A function's body over 128 KB of C (`LIFTER_PART_BYTES`) is written as parts, each a function of its
+  own that returns the label to go on at, run in turn by the function: clang's time on one function grows faster
+  than its size (Narbacular Drop's largest took 150 s; [research/builder-in-the-page.md](research/builder-in-the-page.md)).
+  Not for a Linux program's, a DOS program's or a machine's functions, nor for one with landing pads.
 - **The virtual CPU**: CPUID reports up to SSE4.2 and POPCNT, so an app that asks picks its SSE paths. AVX, AVX2,
   FMA and BMI are lifted all the same (`avx.rs`, `rt/avx.h`), for apps built for a CPU that has them, as PS5
   ones are; what `avx.rs` does not handle becomes a trap.
