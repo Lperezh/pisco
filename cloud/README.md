@@ -59,7 +59,7 @@ after, so an `index.json` never names a blob that is not there yet. It reads `CL
 
 `publish.yml` does it for each app it publishes, after pushing it to the registry: `tools/web-export.mjs` writes the
 image and the page to `out/site/`, and `pnpm put ../out/site` puts them. Only for a real publication (never a dry
-run), and only while `PISCO_CLOUD_DEPLOY` is `true` and the secrets are there.
+run), and unless `PISCO_CLOUD_DEPLOY` is `false`, and only when the secrets are there.
 
 **Locally**, `pnpm dev [<tree>] [--port 8788]` runs the same Worker in miniflare with the tree put in a local bucket,
 through the same code as `pnpm put`: `http://127.0.0.1:8788/play/<version>/?app=doom`.
@@ -68,8 +68,8 @@ through the same code as `pnpm put`: `http://127.0.0.1:8788/play/<version>/?app=
 
 `.github/workflows/cloud.yml` does it: a pull request that touches `cloud/` gets a plan (read-only); a push to `main`
 deploys `prod`, puts the smoke test's file and runs the smoke test, one deploy at a time (the concurrency group
-`site-deploy`). The deploy runs only while the repository variable `PISCO_CLOUD_DEPLOY` is `true`; unset,
-merging deploys nothing. The site moved from its placeholder stack (`PiscoPlaceholder`, now destroyed) on 2026-12-04.
+`site-deploy`). The deploy runs unless the repository variable `PISCO_CLOUD_DEPLOY` is `false`: unset, merging
+deploys; set it to `false` to stop. The site moved from its placeholder stack (`PiscoPlaceholder`, now destroyed) on 2026-12-04.
 The secrets are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
 By hand, from `cloud/`, with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set (the token needs Workers Scripts, Workers
