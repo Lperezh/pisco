@@ -266,14 +266,15 @@ SW_NET=1 $P run hello-again > $T/net.txt 2>&1; grep -q PASS $T/net.txt || bad "S
 $P remove hello-third > /dev/null; $P remove hello32 > /dev/null; $P remove hello-pinned > /dev/null; $P remove hello-again > /dev/null
 
 # 8. no checkout: a kit, installed as a release's archive, builds and runs hello32 alone
+V=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)   # the version being released: the kit's, its tag's, its images'
 K=$(mktemp -d /tmp/pisco-kit.XXXXXX)   # outside the repository: nothing of the checkout may be found from there
 unset SW_ROOT
 $P kit $K/kit > /dev/null || bad "pisco kit"
-rel=$K/rel/download/v0.2.0; mkdir -p $rel && tar -czf $rel/pisco-$(uname -s | sed 's/Linux/linux/;s/Darwin/macos/')-$(uname -m | sed 's/aarch64/arm64/;s/amd64/x86_64/').tar.gz -C $K/kit . && (cd $rel && sha256sum *.tar.gz > SHA256SUMS)
-mkdir -p $K/bad/download/v0.2.0 && cp $rel/*.tar.gz $K/bad/download/v0.2.0/ && sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' $rel/SHA256SUMS > $K/bad/download/v0.2.0/SHA256SUMS
-PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh 0.2.0 > $K/refused.log 2>&1 && bad "install.sh installed an archive whose sha256 is not SHA256SUMS'"
+rel=$K/rel/download/v$V; mkdir -p $rel && tar -czf $rel/pisco-$(uname -s | sed 's/Linux/linux/;s/Darwin/macos/')-$(uname -m | sed 's/aarch64/arm64/;s/amd64/x86_64/').tar.gz -C $K/kit . && (cd $rel && sha256sum *.tar.gz > SHA256SUMS)
+mkdir -p $K/bad/download/v$V && cp $rel/*.tar.gz $K/bad/download/v$V/ && sed 's/^[0-9a-f]*/0000000000000000000000000000000000000000000000000000000000000000/' $rel/SHA256SUMS > $K/bad/download/v$V/SHA256SUMS
+PISCO_HOME=$K/refused PISCO_RELEASES=file://$K/bad sh packaging/install.sh $V > $K/refused.log 2>&1 && bad "install.sh installed an archive whose sha256 is not SHA256SUMS'"
 grep -q "not installed" $K/refused.log || bad "install.sh refused, but not saying why: $(tail -1 $K/refused.log)"
-[ -e $K/refused/kit/0.2.0 ] && bad "install.sh kept a refused archive"
+[ -e $K/refused/kit/$V ] && bad "install.sh kept a refused archive"
 export PISCO_HOME=$K/home
 # 9. wasi-sdk from its publisher's archive (kept in $TOOLS/archives once fetched), served here: once with a byte changed
 host=$(case "$(uname -s)-$(uname -m)" in Darwin-arm64) echo arm64-macos ;; Darwin-*) echo x86_64-macos ;; *-aarch64|*-arm64) echo arm64-linux ;; *) echo x86_64-linux ;; esac)
@@ -288,15 +289,15 @@ export PISCO_TOOLCHAIN_LOCK=$K/toolchain.lock; unset WASI_SDK
 out=$(PISCO_TOOLCHAIN_LOCK=$K/flipped.lock $P toolchain fetch wasi-sdk 2>&1) && bad "wasi-sdk with a byte changed was taken"
 echo "$out" | grep -q "refused, and not kept" || bad "wasi-sdk with a byte changed refused, but not saying why: $out"
 [ -z "$(ls -A $PISCO_HOME/toolchain 2> /dev/null)" ] || bad "a refused download was kept: $(ls -A $PISCO_HOME/toolchain)"
-PISCO_RELEASES=file://$K/rel sh packaging/install.sh 0.2.0 > $K/install.log 2>&1 || { cat $K/install.log; bad "packaging/install.sh"; }
+PISCO_RELEASES=file://$K/rel sh packaging/install.sh $V > $K/install.log 2>&1 || { cat $K/install.log; bad "packaging/install.sh"; }
 mkdir -p $K/elsewhere/bin $K/elsewhere/recipes/hello32 && cp target/release/pisco target/release/lifter $K/elsewhere/bin/
 sed -e "s|^file = \"../../|file = \"$root/|" recipes/hello32/recipe.toml > $K/elsewhere/recipes/hello32/recipe.toml
 want=$($P build recipes/hello32 --out $T/hello32-checkout 2> /dev/null | tail -1)
 for pisco in $PISCO_HOME/bin/pisco $K/elsewhere/bin/pisco; do
   ( cd $K/elsewhere
     v=$($pisco --version 2>&1)   # (kept, not piped into grep -q: grep leaving at the first line would fail pisco, with pipefail)
-    grep -q "pisco 0.2.0" <<< "$v" || echo "FAIL: $pisco --version: $v"
-    grep -q "$PISCO_HOME/kit/0.2.0 (a kit)" <<< "$v" || echo "FAIL: $pisco does not use the kit: $v"
+    grep -q "pisco $V" <<< "$v" || echo "FAIL: $pisco --version: $v"
+    grep -q "$PISCO_HOME/kit/$V (a kit)" <<< "$v" || echo "FAIL: $pisco does not use the kit: $v"
     $pisco list | grep -q "no app is installed" || echo "FAIL: $pisco list: $($pisco list 2>&1)"
     rm -rf out; got=$($pisco build recipes/hello32 2> $K/build.log | tail -1)
     [ "$got" = "$want" ] || echo "FAIL: $pisco: hello32 from the kit is $got, from the checkout $want: $(tail -3 $K/build.log)"
@@ -305,7 +306,7 @@ for pisco in $PISCO_HOME/bin/pisco $K/elsewhere/bin/pisco; do
 done
 # a 32-bit import's stdcall size: from the kit's tables with no llvm-mingw; with neither, an error, not an empty answer
 mkdir -p $K/bare/tools && cp tools/stdcall-sizes.sh $K/bare/tools/
-[ "$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $PISCO_HOME/kit/0.2.0/tools/stdcall-sizes.sh 2>&1)" = "kernel32.dll!GetStdHandle 4" ] || bad "the kit's stdcall tables do not answer without llvm-mingw"
+[ "$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $PISCO_HOME/kit/$V/tools/stdcall-sizes.sh 2>&1)" = "kernel32.dll!GetStdHandle 4" ] || bad "the kit's stdcall tables do not answer without llvm-mingw"
 out=$(echo 'kernel32.dll!GetStdHandle' | MINGW=/nonexistent $K/bare/tools/stdcall-sizes.sh 2>&1) && bad "stdcall-sizes.sh answered without llvm-mingw and without a kit's tables: $out"
 echo "$out" | grep -q "no llvm-mingw" || bad "stdcall-sizes.sh without llvm-mingw: stopped, but not saying why: $out"
 [ -d $root/out/pisco-cache ] && [ -n "$(ls $PISCO_HOME/cache 2> /dev/null)" ] || bad "a build from the kit did not keep its cache in \$PISCO_HOME/cache"
@@ -314,17 +315,17 @@ echo "$out" | grep -q "no llvm-mingw" || bad "stdcall-sizes.sh without llvm-ming
 kill $files 2> /dev/null; unset PISCO_TOOLCHAIN_LOCK
 
 # 10. install pulls or builds: the official image, pushed to a test registry; the official recipes, a git repository at v<version>
-kitpisco=$PISCO_HOME/kit/0.2.0/bin/pisco
-mkdir -p $K/official && cp -r recipes $K/official/ && git -C $K/official init -q && git -C $K/official add -A && git -C $K/official -c user.name=t -c user.email=t@t commit -qm recipes && git -C $K/official tag v0.2.0
+kitpisco=$PISCO_HOME/kit/$V/bin/pisco
+mkdir -p $K/official && cp -r recipes $K/official/ && git -C $K/official init -q && git -C $K/official add -A && git -C $K/official -c user.name=t -c user.email=t@t commit -qm recipes && git -C $K/official tag v$V
 node tests/registry.mjs $K $K/rport & reg=$!
 for _ in $(seq 50); do [ -s $K/rport ] && break; sleep 0.1; done
 export PISCO_REGISTRY=127.0.0.1:$(cat $K/rport)/pisco PISCO_OFFICIAL_SOURCE=file://$K/official
-PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISCO_REGISTRY/hello32:0.2.0 > /dev/null 2>&1 || bad "pushing hello32 to the test registry"
+PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISCO_REGISTRY/hello32:$V > /dev/null 2>&1 || bad "pushing hello32 to the test registry"
 ( export PISCO_HOME=$K/empty; cd $K/elsewhere
   $kitpisco install hello32 > $K/pull.log 2>&1 || echo "FAIL: pisco install hello32 with no checkout: $(tail -2 $K/pull.log)"
-  grep -q "pulling the official image $PISCO_REGISTRY/hello32:0.2.0" $K/pull.log || echo "FAIL: pisco install hello32 did not pull the official image: $(tail -2 $K/pull.log)"
+  grep -q "pulling the official image $PISCO_REGISTRY/hello32:$V" $K/pull.log || echo "FAIL: pisco install hello32 did not pull the official image: $(tail -2 $K/pull.log)"
   $kitpisco run hello32 > $K/run.txt 2>&1; grep -q PASS $K/run.txt || echo "FAIL: the pulled hello32 does not run: $(tail -2 $K/run.txt)"
-  grep -q "oci:$PISCO_REGISTRY/hello32:0.2.0@sha256:" $PISCO_HOME/apps/hello32/index.json || echo "FAIL: the pulled hello32 does not say where it came from"
+  grep -q "oci:$PISCO_REGISTRY/hello32:$V@sha256:" $PISCO_HOME/apps/hello32/index.json || echo "FAIL: the pulled hello32 does not say where it came from"
   [ -z "$(ls -A $PISCO_HOME/toolchain 2> /dev/null)" ] || echo "FAIL: installing a pulled app fetched a toolchain: $(ls $PISCO_HOME/toolchain)"
   out=$($kitpisco install simple-pbr 2>&1) && echo "FAIL: an unpublished app was installed with no checkout"
   echo "$out" | grep -q "not published" || echo "FAIL: an unpublished app: not saying why: $out"
@@ -332,14 +333,14 @@ PISCO_REGISTRY_TOKEN=secret $kitpisco push $K/elsewhere/out/images/hello32 $PISC
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 ( export PISCO_HOME=$K/checkout-home
   $P install hello32 --pull > $K/pull2.log 2>&1 || echo "FAIL: pisco install hello32 --pull in the checkout: $(tail -2 $K/pull2.log)"
-  grep -q "oci:$PISCO_REGISTRY/hello32:0.2.0@" $PISCO_HOME/apps/hello32/index.json 2> /dev/null || echo "FAIL: --pull in the checkout did not pull"
+  grep -q "oci:$PISCO_REGISTRY/hello32:$V@" $PISCO_HOME/apps/hello32/index.json 2> /dev/null || echo "FAIL: --pull in the checkout did not pull"
   out=$($P install tag --pull 2>&1) && echo "FAIL: --pull of tag, made from the user's files, did something"
   echo "$out" | grep -q "it is built" || echo "FAIL: --pull of tag refused, but not saying why: $out"
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 kill $reg 2> /dev/null; unset PISCO_REGISTRY PISCO_OFFICIAL_SOURCE
 
 # 11. listed sources: the kit's sources.toml, and the user's over it
-printf '"@listed" = "file://%s"\n' $repo >> $PISCO_HOME/kit/0.2.0/sources.toml
+printf '"@listed" = "file://%s"\n' $repo >> $PISCO_HOME/kit/$V/sources.toml
 ( export PISCO_HOME=$K/listed
   grep -q "^@listed .*(listed" <<< "$($kitpisco source list 2>&1)" || echo "FAIL: pisco source list does not show the listed source: $($kitpisco source list 2>&1)"
   $kitpisco install @listed/hello-third --input program=$exe > $K/listed.log 2>&1 || echo "FAIL: pisco install @listed/hello-third: $(tail -2 $K/listed.log)"
