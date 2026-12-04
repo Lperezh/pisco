@@ -9,7 +9,7 @@ measured:
   wasi shim in the page: "@bjorn3/browser_wasi_shim" 0.4.2
   extractors: innoextract 1.9, cabextract 1.11, built here for wasm32-wasip1 (build-extractors.sh)
   app: Narbacular Drop, DigiPen's narbacular_drop_setup.exe (sha256 0966948f…7121); hello32 (fixtures/hello, i686)
-status: research (X0); the harness is in builder-in-the-page/, nothing of it is in web/ or in what a build does
+status: research (X0), done; building in the page is in the backlog (X1). The harness is in builder-in-the-page/; nothing of it is in web/. The lifter's fix it led to (LP) is in crates/lifter
 ---
 
 # A build in the page: measured
@@ -131,6 +131,12 @@ the lifter, not to the page: cap a body's size (split it at a block into functio
 body over a bound in a file of its own at a lower level. This decides rung 3 for Narbacular Drop. It would also cut the
 native build on this machine from 200 s to about 60 s (an estimate: the other 15 pieces on 4 jobs).
 
+*Done since (LP, 2026-12-04):* the lifter writes a body over 128 KB of C as parts, each a function of its own that
+returns the label to go on at, run in turn by the function itself (`split_body` in `crates/lifter`). Narbacular
+Drop's largest body is now 13 parts, spread over the 16 files. Measured on this machine: the slowest piece 186.8 s →
+29.5 s (4 jobs), the lifted C 200.3 s → 82.8 s, `pisco build` 210.0 s → 92.8 s. The app's files are the lock's,
+the session's 14 checkpoints are the recorded ones, and the session runs in 5.74 s against 5.66 s.
+
 **4. Extraction in the tab.** No build of innoextract for the browser existed (searched), so one was made:
 [build-extractors.sh](builder-in-the-page/build-extractors.sh) builds innoextract 1.9 with Boost 1.86, zlib,
 bzip2 and liblzma for wasm32-wasip1. It needed a hand-written `configure.hpp`, `tzset` and `system` answered from
@@ -189,7 +195,8 @@ but at 7 to 8 minutes on this machine, and the giant function sets that floor, n
 The first real milestone (X1, an estimate of 2 to 3 weeks):
 
 1. The lifter caps the size of a body, so no piece's compile is superlinear (`crates/lifter`; native builds gain too).
-   Measured on Narbacular Drop: native build time, and the session's checkpoints unchanged.
+   Measured on Narbacular Drop: native build time, and the session's checkpoints unchanged. *Done (LP, above):
+   the native build is 92.8 s; in the tab, an estimate of 3 to 4 minutes from the measured ratio.*
 2. A clang and wasm-ld for the page built from wasi-sdk's own LLVM, so the page and `pisco build` make the same
    objects. Rule 2 (the same digest twice) then holds across the two. YoWASP's build recipe is the starting point.
 3. The base's runtime objects and wasi-libc's published per release under the one origin, next to `/images/` (a
