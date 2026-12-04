@@ -228,6 +228,8 @@ for n in 1 2; do
   if [ -n "$chrome" ]; then
     m=$([ $n = 1 ] && echo write || echo read)
     CHROME=$chrome node tests/open-saves.mjs "$url" $T/chrome hello32 $m > $T/saves$n.txt 2>&1 || bad "pisco open, run $n ($m): $(cat $T/saves$n.txt)"
+    # the first Chrome gone, its profile (and the saved file in it) let go, before the second opens it
+    for _ in $(seq 100); do [ -L $T/chrome/SingletonLock ] || [ -e $T/chrome/SingletonLock ] || break; sleep 0.1; done
   fi
   kill $o 2> /dev/null; wait $o 2> /dev/null
 done

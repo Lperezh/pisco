@@ -13,20 +13,23 @@ const dbg = 30000 + Math.floor(Math.random() * 20000);
 const chrome = spawn(process.env.CHROME || 'google-chrome', ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', 'about:blank'], { stdio: 'ignore' });
 // Chrome is closed through its DevTools (Browser.close), so that what the page wrote to OPFS is on disk in the profile
 // before the next run reads it (a kill may leave it unwritten on a slow machine)
-let browserWs = null;
+let browserWs = null, ending = false;
 const end = (code, why) => {
+  if (ending) return; ending = true;
   if (why) console.log(why);
   chrome.once('exit', () => process.exit(code));
   if (browserWs) browserWs.send(JSON.stringify({ id: 1, method: 'Browser.close' })); else chrome.kill();
   setTimeout(() => { chrome.kill(); process.exit(code); }, 10000);
 };
-setTimeout(() => end(1, `${mode}: no answer in 60 s`), 60000);
+setTimeout(() => end(1, `${mode}: no answer in 120 s`), 120000);
+// Chrome's DevTools answer before it has a page: its targets are asked for until one is a page (30 s at most)
 let page = null;
-for (let i = 0; i < 100 && !page; i++) {
-  try { page = (await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find((t) => t.type === 'page'); } catch { await new Promise((r) => setTimeout(r, 100)); }
+for (let i = 0; i < 300 && !page; i++) {
+  try { page = (await (await fetch(`http://127.0.0.1:${dbg}/json`)).json()).find((t) => t.type === 'page' && t.webSocketDebuggerUrl); } catch {}
+  if (!page) await new Promise((r) => setTimeout(r, 100));
 }
-if (!page) end(1, 'Chrome did not start');
-try { browserWs = new WebSocket((await (await fetch(`http://127.0.0.1:${dbg}/json/version`)).json()).webSocketDebuggerUrl); } catch {}
+if (!page) { end(1, 'Chrome has no page to drive after 30 s'); await new Promise(() => {}); }
+try { browserWs = new WebSocket((await (await fetch(`http://127.0.0.1:${dbg}/json/version`)).json()).webSocketDebuggerUrl); await new Promise((r, j) => { browserWs.onopen = r; browserWs.onerror = j; }); } catch { browserWs = null; }
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let n = 0, written = false; const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++n, method, params }));
 ws.onmessage = (e) => {
