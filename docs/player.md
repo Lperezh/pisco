@@ -117,7 +117,8 @@ until then.
 
 `tests/player.mjs` (in `tests/run.sh web`): a page around the player (`tests/player/index.html`) drives it in
 headless Chrome through every state, and checks each message: without WebGPU (`unsupported`, and nothing of the
-image fetched), Doom from the click on the page around to its first picture, the keyboard, the sound, `stop`, a
-program's arguments, its exit and `restart`, a save and a crash (an image made by the test whose module saves a
-file, then traps), an app that is not there. Not checked there: `isolation` (the test's server always sends the
-headers), full screen and the keyboard lock (headless Chrome), a gamepad.
+image fetched), Doom from the click on the page around to its first picture, the keyboard, the sound, `stop`, Doom
+started again and quit from its menu (`exit` 0), a program's arguments, its exit and `restart`, a save and a crash
+(an image made by the test whose module saves a file, then traps), an app that is not there. Not checked there:
+`isolation` (the test's server always sends the headers), full screen and the keyboard lock (headless Chrome), a
+gamepad.
