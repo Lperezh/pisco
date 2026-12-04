@@ -21,6 +21,7 @@ SW_CLOCK=16667 node web/run-node.mjs out/<app>/app.wasm <exe> [args]
 node tools/run-chrome.mjs out/<app>/app.wasm <exe>    # headless Chrome, WebGPU
 target/release/pisco build recipes/<app> --input <id>=<path>   # an input by its id in the recipe
 target/release/pisco run out/images/<app>
+node tools/web-export.mjs <out> <image>...          # an image as plain files for a web server: <out>/play/<v>/?app=<app>
 tests/run.sh [step ...]                               # default steps need no game files; see the header of tests/run.sh
 tests/run.sh layout spec                              # quick checks for base/spec changes
 ```

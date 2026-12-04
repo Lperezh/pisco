@@ -3,7 +3,8 @@
 # tests/spec.sh: the specification (docs/spec/) and what pisco does are the same lists.
 #   1. the keys of a recipe, pisco's hints, the extract kinds, CPU features, DLL choices and quirks: the rows between
 #      the markers of docs/spec/recipe.md, and what `pisco recipe --keys` prints, the same in both directions
-#   2. the config's fields and the layer roles of docs/spec/image.md: the schema's (config.schema.json) and pisco's
+#   2. the config's fields and the layer roles of docs/spec/image.md: the schema's (config.schema.json) and pisco's;
+#      drive.json's fields (an image over HTTP), web/image.mjs's
 #   2b. the local server's routes, events and steps (docs/spec/local.md) are `pisco serve --list`'s
 #   3. docs/spec/host.md is what tools/gen-host-spec.mjs makes of the sources, and every SW_* variable has a kind
 #   4. every recipe in recipes/ is read (schema 1), in the folder of its name; a recipe with a misspelt key in any of its tables, an unknown
@@ -33,6 +34,8 @@ for k in route:routes event:events step:steps; do same "local ${k#*:}" "$(marked
 # the image: the config's fields (docs/spec/image.md) are the schema's, and the layer roles are the ones pisco writes
 same "config fields" "$(marked docs/spec/image.md config)" "$(node -e 'console.log(Object.keys(JSON.parse(require("fs").readFileSync("docs/spec/config.schema.json")).properties).join("\n"))')"
 same "layer roles" "$(marked docs/spec/image.md roles)" "$(grep -ohE '\(ROLE, "[a-z]+"\)|own\("[a-z]+"' crates/pisco/src/build.rs | sed -E 's/.*"([a-z]+)".*/\1/')"
+# an image over HTTP: drive.json's fields are the ones web/image.mjs writes
+same "drive.json fields" "$(marked docs/spec/image.md drive)" "$(node --input-type=module -e 'import { Drive, driveIndex } from "./web/image.mjs"; console.log(Object.keys(driveIndex(new Drive([]), () => "")).join("\n"))')"
 # sessions (docs/spec/sessions.md): the keys and steps are web/session.mjs's, every session of a recipe is read, and a
 # session with an unknown step, a key that does not go with its step, or no schema is refused
 same "session keys" "$(marked docs/spec/sessions.md session-keys)" "$(node --input-type=module -e 'import { SESSION_KEYS } from "./web/session.mjs"; console.log(SESSION_KEYS.join("\n"))')"

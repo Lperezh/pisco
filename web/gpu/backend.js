@@ -93,7 +93,7 @@ export function titleLayout(r) {
   return { subs: out, size: off };
 }
 
-export async function startBackend({ memory, ring: ringAddr, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null }) {
+export async function startBackend({ memory, ring: ringAddr, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch }) {
   const ring = new Ring(memory, ringAddr), g = ring.g;
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
   const vas = []; // buffers by address: [va, end, r]
@@ -181,7 +181,9 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
   // ---- shaders and pipelines ----
   const shader = (digest) => {
     if (!shaders.has(digest)) shaders.set(digest, (async () => {
-      const [w, j] = await Promise.all([fetch(`${dir}shaders/${digest}.wgsl`), fetch(`${dir}shaders/${digest}.json`)]);
+      // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
+      const at = (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u) : { ok: false }; };
+      const [w, j] = await Promise.all([at(`shaders/${digest}.wgsl`), at(`shaders/${digest}.json`)]);
       if (!w.ok || !j.ok) { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
       const code = await w.text(), info = await j.json();
       const module = device.createShaderModule({ code });
@@ -598,6 +600,7 @@ export async function startBackend({ memory, ring: ringAddr, device, canvas, dir
       }
     }
     presents++; stats.presents = presents;
+    if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height });   // (the page's first-frame and size)
     device.queue.onSubmittedWorkDone().then(() => { ring.set(GPU.H_PRESENTS, presents); ring.bump(); });
   }
   // "shot <name>" (GPU_R_MARK): the frame presented last, read back and handed to onShot (the page saves it)

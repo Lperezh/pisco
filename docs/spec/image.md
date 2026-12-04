@@ -118,3 +118,51 @@ A JSON document, written with sorted keys and no white space, that depends only 
 
 A host must ignore `build`, and may ignore `imports`. Arguments given when an image is run replace `run.args`, as a
 container's command replaces its image's.
+
+## An image over HTTP
+
+A page cannot read a registry (ghcr.io asks for a token and sends no CORS headers), and a file read out of a tar
+layer by its offset can be neither compressed nor shared between versions. So an image a page runs is exported to
+plain files, each file of its drive stored once under its sha256 (`tools/web-export.mjs` writes this tree; `pisco`'s
+local server and the hosted site serve it):
+
+```
+/images/<app>/<version>/index.json          the image's index.json, as in its layout
+/images/<app>/<version>/blobs/sha256/<d>    the manifest, the config and the modules (not the file layers)
+/images/<app>/<version>/drive.json          the file layers stacked (below)
+/files/sha256/<hex>                         every file of every drive, once, named by the sha256 of its bytes
+/play/<version>/                            the page of that version of pisco, which runs ?app=<app>
+```
+
+`<version>` is the version of `pisco` that built the image, and the page of the same version runs it: the host
+interface is version 0 ([host.md](host.md)), so a page runs only images of its own version. The files are at
+`../../../files/sha256/` from the image's folder; a server need know nothing of images to serve the tree.
+
+`drive.json` is a JSON document:
+
+<!-- drive -->
+| Field | Means |
+|---|---|
+| `schema` | 1 |
+| `case_sensitive` | whether names on the drive are matched exactly (`true`: Linux, the machine, PS5) or without regard to case ([Files](#files)) |
+| `entries` | every entry of the drive, the layers stacked and their whiteouts applied, sorted by `path` byte by byte |
+<!-- /drive -->
+
+Each entry has `path` (as in a layer: relative, `/`-separated, its case as written) and `type`: `d` a folder, `f` a
+file, `x` an executable file (a platform with modes), `l` a symbolic link. A file has `sha256` (hex) and `size`; a
+link has `target`, as written. A host must refuse a `schema` it does not know. A host must check a file it reads
+against its `sha256`, as it checks a blob, and the blobs against their digests. A host that finds no `drive.json`
+may read the layers instead (the page then reads the drive below `<image>/c/`, as `tools/serve.mjs` serves it from
+an image's folder).
+
+What a server sends:
+
+| Path | `Cache-Control` | Compressed |
+|---|---|---|
+| `blobs/sha256/<d>`, `files/sha256/<hex>` | `public, max-age=31536000, immutable`: they never change | when it makes them smaller (`br` or `gzip`, as the browser asks) |
+| `index.json`, `drive.json`, the page | short-lived (`no-cache`): a new export replaces them | yes |
+
+Every response has `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp` and
+`Cross-Origin-Resource-Policy: same-origin`: the page needs shared memory, which needs cross-origin isolation, and
+keeps an app's saves in OPFS, which belongs to the origin. The store, the page and the images are served from one
+origin. A server should answer `Range` for the files (a seek in a video, a host that reads part of a file).

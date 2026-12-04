@@ -59,8 +59,11 @@ export function settings(config) {
     if (config.run.initrd) env.SW_INITRD = config.run.initrd.split('/').filter(Boolean).join('/');
     if (config.run.cmdline) env.SW_CMDLINE = config.run.cmdline;
   }
-  // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console)
-  return { name: config.name, text: linux, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env };
+  // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console.
+  // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
+  // and the PS5's apps always draw, with no display of their own: docs/player.md)
+  const draws = linux ? false : config.os === 'windows' ? !!config.run.display : true;
+  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {
@@ -122,7 +125,7 @@ export class Drive {
     const parent = this.#parent(e.name), old = this.nodes.get(lower);
     if (e.dir && old?.dir) return;
     const node = e.dir ? { dir: true, name: base, children: new Map() } : e.link !== undefined ? { dir: false, name: base, size: 0, link: e.link }
-      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer.read, exec: !!e.exec };
+      : { dir: false, name: base, size: e.size, offset: e.offset, layer: k, read: layer?.read, exec: !!e.exec, sha256: e.sha256 };
     if (e.link !== undefined) this.links = true;
     this.nodes.set(lower, node); parent.children.set(this.#key(base), node);
   }
@@ -155,6 +158,34 @@ export class Drive {
     return n.read(n.offset + o, len);
   }
   files() { return [...this.nodes.entries()].filter(([, n]) => !n.dir).length; }
+  sha256(path) { const n = this.node(path); return n && !n.dir ? n.sha256 ?? null : null; }       // a file's hash, when the drive was made from drive.json
+  // every entry below the root, a folder before what it holds, each with its path as written (its case kept)
+  *walk(node = this.nodes.get(''), at = '') {
+    for (const c of node.children.values()) {
+      const path = at ? `${at}/${c.name}` : c.name;
+      yield { path, node: c };
+      if (c.dir) yield* this.walk(c, path);
+    }
+  }
+  // The drive from its drive.json (docs/spec/image.md#an-image-over-http): its files are read by their sha256
+  static fromIndex(index) {
+    if (index.schema !== 1) throw new Error(`image: drive.json is of schema ${index.schema}: this host reads schema 1`);
+    const entries = index.entries.map((e) => ({ name: e.path, dir: e.type === 'd', exec: e.type === 'x', size: e.size ?? 0, sha256: e.sha256, ...(e.type === 'l' ? { link: e.target } : {}) }));
+    return new Drive([{ entries, read: null }], { caseSensitive: !!index.case_sensitive });
+  }
+}
+// drive.json's document (schema 1) for a drive whose files' hashes are known: hashOf(node) -> hex. Entries sorted by
+// path, byte by byte, as the tree digest's lines are
+export function driveIndex(drive, hashOf) {
+  const entries = [];
+  for (const { path, node } of drive.walk()) {
+    if (node.dir) entries.push({ path, type: 'd' });
+    else if (node.link !== undefined) entries.push({ path, type: 'l', target: node.link });
+    else entries.push({ path, type: drive.cs && node.exec ? 'x' : 'f', sha256: hashOf(node), size: node.size });
+  }
+  const enc = new TextEncoder(), cmp = (a, b) => { const x = enc.encode(a), y = enc.encode(b); for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return x[i] - y[i]; return x.length - y.length; };
+  entries.sort((a, b) => cmp(a.path, b.path));
+  return { schema: 1, case_sensitive: drive.cs, entries };
 }
 
 // ---- Node: an image in a folder ----
@@ -190,13 +221,17 @@ export async function isImageDir(p) {
   try { return fs.statSync(path.join(p, 'oci-layout')).isFile() && fs.statSync(path.join(p, 'index.json')).isFile(); } catch { return false; }
 }
 
-// ---- the browser: the page reads the documents and the module over HTTP (served by tools/serve.mjs, which serves the
-// drive below <image>/c/) ----
-export async function fetchImage(url) {
+// ---- the browser: the page reads the documents and the module over HTTP. An image exported for a web server
+// (tools/web-export.mjs, docs/spec/image.md#an-image-over-http) has a drive.json, and its files are at
+// ../../../files/sha256/<hex>; one served by tools/serve.mjs from its folder has its drive below <image>/c/ instead.
+// onBytes(n): each response's bytes as they come (the page's `fetching`)
+export async function fetchImage(url, { onBytes = () => {} } = {}) {
   const base = url.endsWith('/') ? url : url + '/';
   const get = async (rel, digest) => {
-    const r = await fetch(base + rel); if (!r.ok) throw new Error(`image: ${base + rel}: ${r.status}`);
-    const bytes = new Uint8Array(await r.arrayBuffer());
+    const r = await fetch(base + rel, digest ? {} : { cache: 'no-cache' }); if (!r.ok) throw new Error(`image: ${base + rel}: ${r.status}`);
+    const parts = [], reader = r.body.getReader(); let n = 0;
+    for (let c; !(c = await reader.read()).done;) { parts.push(c.value); n += c.value.length; onBytes(c.value.length); }
+    const bytes = new Uint8Array(n); n = 0; for (const p of parts) { bytes.set(p, n); n += p.length; }
     if (digest) {
       const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
       if (`sha256:${h}` !== digest) throw new Error(`image: blob ${digest} does not have that digest`);
@@ -207,6 +242,13 @@ export async function fetchImage(url) {
   const desc = manifestOf(index), manifest = JSON.parse(utf8.decode(await get(blobPath(desc.digest), desc.digest)));
   const { module } = checkManifest(manifest);
   const config = checkConfig(JSON.parse(utf8.decode(await get(blobPath(manifest.config.digest), manifest.config.digest))));
-  const wasm = await get(blobPath(module.digest), module.digest);
-  return { url: base, digest: desc.digest, manifest, config, settings: settings(config), wasm, drive: `${base}c/` };
+  // the rest when it is wanted (after the page has checked what the app needs): the drive, the modules
+  const image = { url: base, digest: desc.digest, manifest, config, settings: settings(config), module, driveIndex: null, files: null, drive: null,
+    wasm: () => get(blobPath(module.digest), module.digest), blob: (digest) => get(blobPath(digest), digest) };
+  image.loadDrive = async () => {
+    image.driveIndex = await get('drive.json').then((b) => JSON.parse(utf8.decode(b)), (e) => { if (/: 404$/.test(e.message)) return null; throw e; });
+    if (image.driveIndex) image.files = new URL('../../../files/sha256/', base).href; else image.drive = `${base}c/`;
+    return image;
+  };
+  return image;
 }
