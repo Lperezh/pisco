@@ -7,7 +7,7 @@ import { putTree } from "../scripts/put-tree.ts";
 import { smokeKey, writeSmokeTree } from "../scripts/smoke-tree.ts";
 import { LocalSite, localStore } from "./local-site.ts";
 import { rawGet } from "./raw-get.ts";
-import { fileByRange, fileCompressed, fileWhole, pageIsIsolated } from "./smoke-checks.ts";
+import { fileByRange, fileCompressed, fileWhole, logoIsServed, pageIsIsolated } from "./smoke-checks.ts";
 
 const site = Layer.provideMerge(localStore, LocalSite.layer);
 const environment = Layer.mergeAll(site, NodeServices.layer);
@@ -40,6 +40,7 @@ layer(environment)("the site", (it) => {
       yield* writeSmokeTree(root);
       yield* putTree(root);
       yield* pageIsIsolated(url);
+      yield* logoIsServed(url);
       yield* fileWhole(url);
       yield* fileByRange(url);
       yield* fileCompressed(url);

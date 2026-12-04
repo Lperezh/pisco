@@ -17,6 +17,15 @@ export const pageIsIsolated = Effect.fn("pageIsIsolated")(function* (site: strin
   const response = yield* rawGet(`${site}/`, { "Accept-Encoding": "identity" });
   assert.strictEqual(response.status, 200);
   assert.match(response.headers["content-type"] ?? "", /^text\/html/);
+  assert.match(response.body.toString("utf8"), /<title>PISCO<\/title>/);
+  assertIsolated(response);
+});
+
+export const logoIsServed = Effect.fn("logoIsServed")(function* (site: string) {
+  const response = yield* rawGet(`${site}/pisco.png`);
+
+  assert.strictEqual(response.status, 200);
+  assert.strictEqual(response.headers["content-type"], "image/png");
   assertIsolated(response);
 });
 

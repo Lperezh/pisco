@@ -2,7 +2,8 @@
 
 One Worker, `pisco-site`, at https://pisco.rccpr.tech, and one R2 bucket, `pisco-files`, declared by the Alchemy stack
 `Pisco` (`apps/infra/alchemy.run.ts`). The Worker serves the static pages (`apps/site/public/`) and the bucket's
-objects. Rules for agents: [AGENTS.md](AGENTS.md).
+objects. Until the catalogue's page replaces it (C2), the page at `/` is the "Soon" page that the placeholder stack
+`PiscoPlaceholder` showed (`site/soon/`), with its logo, a copy of `docs/img/pisco.png`. Rules for agents: [AGENTS.md](AGENTS.md).
 
 ## What it serves
 
@@ -17,7 +18,7 @@ objects. Rules for agents: [AGENTS.md](AGENTS.md).
 
 Every response, errors included, carries `Cross-Origin-Opener-Policy: same-origin`,
 `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin` and
-`X-Content-Type-Options: nosniff`: a page of this origin is cross-origin isolated, and the player can sit in an iframe
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`: a page of this origin is cross-origin isolated, and the player can sit in an iframe
 of the same origin. Only `GET` and `HEAD` are answered (405 otherwise). A path segment must start with a letter or a
 digit and use only `A-Z a-z 0-9 . _ ~ + -`; anything else under the four roots is a 404.
 
