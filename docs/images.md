@@ -170,7 +170,7 @@ The experimental release runs apps with no Node at all ([the Bun host](#the-expe
 ### Without the repository: a user's guide
 
 ```sh
-pisco search                         # every app: the catalogue (https://yhozen.github.io/pisco/catalogue/)
+pisco search                         # every app: the catalogue (https://pisco.rccpr.tech/catalogue/; 0.2.x: https://yhozen.github.io/pisco/catalogue/)
 pisco install hello32                # made only from this repository's sources: the official image is pulled
 pisco install narbacular-drop        # given away by its publisher: shown, asked, fetched from DigiPen, checked, built here
 pisco install mohaa --input installer=~/Downloads/mohaaspdemo.zip   # your own file: checked by its sha256, built here
@@ -233,8 +233,10 @@ process that made it, and one whose process is no longer running is removed).
 sources (`sources.toml`; `--sources <file>` reads another list). A listed source's recipe that a third party may
 not have is left out, and it says why. For each app: its base, what it needs (`pull`, `publisher`, `yours`, or
 `checkout` for one that is not published), each input's sha256, URLs, size and `where`, its level
-([status.md](status.md#levels)) and the command. `.github/workflows/catalogue.yml` publishes it to the `gh-pages`
-branch (`catalogue/`) when the recipes change on `main` and when a release is published. Without a checkout,
+([status.md](status.md#levels)) and the command. `.github/workflows/catalogue.yml` writes it into `out/site/catalogue/`
+when the recipes change on `main` and when a release is published, and keeps it as the run's artifact `site`, which
+the site's deployment uploads to `https://pisco.rccpr.tech/catalogue/`. The catalogue of `pisco` 0.2.0, on GitHub
+Pages, is left as it was for 0.2.x's kits ([spec/catalogue.md](spec/catalogue.md#where)). Without a checkout,
 `pisco search` reads that `index.json` (`catalogue` in `packaging/registry.toml`; `PISCO_CATALOGUE` says another
 URL or file), and the user's own namespaces from their git repositories. When the catalogue cannot be read, it
 reads the official recipes instead. `tests/store.sh` checks the page and `index.json` against the recipes.

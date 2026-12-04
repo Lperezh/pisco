@@ -4,10 +4,12 @@
 // listed sources (sources.toml, or --sources: each fetched, one commit, only its recipes/). For each app: its base,
 // what it needs (ready to pull / fetched from its publisher / your own file, with each input's sha256 and where),
 // its level (docs/status.md#levels) and the command that installs it. Without --out it checks that every recipe is
-// read and prints the list. .github/workflows/catalogue.yml publishes it to the gh-pages branch (catalogue/), and
-// pisco search reads index.json when there is no checkout (packaging/registry.toml's catalogue).
+// read and prints the list. .github/workflows/catalogue.yml writes it into out/site/catalogue/ (the site's /catalogue/,
+// which the site's deployment uploads: docs/spec/catalogue.md#where), and pisco search reads index.json when there is
+// no checkout (packaging/registry.toml's catalogue).
 // Recipes are read by pisco itself (pisco recipe <dir> --json: the one reader of recipes); PISCO says which pisco.
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process';
+import { readParts, appParts } from './parts.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const opt = (k) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1]; };
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -22,6 +24,9 @@ const readRecipe = (dir) => JSON.parse(execFileSync(pisco, ['recipe', dir, '--js
 const registry = fs.readFileSync(path.join(root, 'packaging/registry.toml'), 'utf8');
 const images = registry.match(/^images = "([^"]*)"/m)[1];
 const unpublished = Object.fromEntries([...(registry.split(/^\[unpublished\]$/m)[1] ?? '').split(/^\[/m)[0].matchAll(/^([a-z0-9-]+) = "([^"]*)"/gm)].map((m) => [m[1], m[2]]));
+
+// parts.toml: the parts of the official images, their licences and sources (docs/spec/catalogue.md#parts)
+const partsList = readParts();
 
 // docs/status.md#levels: recipe -> level
 const status = fs.readFileSync(path.join(root, 'docs/status.md'), 'utf8').split(/^## Levels$/m)[1]?.split(/^## /m)[0] ?? '';
@@ -47,6 +52,7 @@ function entry(r, source, ns) {
   return {
     name, app: r.name, source, display_name: r.about.display_name ?? null, version: r.about.version ?? null, base: r.from, platform: r.platform,
     needs, image, unpublished: (!ns && unpublished[r.name]) || null, level: ns ? null : (levels[r.name] ?? null), inputs, install,
+    ...(ns ? {} : appParts(r.name, version, partsList) ?? {}),
   };
 }
 

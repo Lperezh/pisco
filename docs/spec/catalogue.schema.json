@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Yhozen/pisco/docs/spec/catalogue.schema.json",
+  "title": "The catalogue of PISCO's apps, index.json, schema 1 (docs/spec/catalogue.md)",
+  "description": "Every field the catalogue of this version writes. A reader must ignore a field it does not know: fields are added within schema 1, none is removed or changes its meaning. additionalProperties is false here so that the writer (tools/catalogue.mjs) is checked against this list (tests/catalogue.mjs).",
+  "type": "object",
+  "required": ["schema", "pisco", "images", "apps"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1 },
+    "pisco": { "type": "string", "description": "the version of the pisco that made it; the images it names are that version's" },
+    "images": { "type": "string", "description": "where the official images are (packaging/registry.toml's images)" },
+    "apps": { "type": "array", "items": { "$ref": "#/$defs/app" } }
+  },
+  "$defs": {
+    "app": {
+      "type": "object",
+      "required": ["name", "app", "source", "display_name", "version", "base", "platform", "needs", "image", "unpublished", "level", "inputs", "install"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^(@[a-z0-9-]+/)?[a-z0-9-]+$", "description": "the name pisco install takes" },
+        "app": { "type": "string", "pattern": "^[a-z0-9-]+$", "description": "the recipe's name" },
+        "source": { "type": "string", "pattern": "^(official|git:.+@[0-9a-f]{40})$" },
+        "display_name": { "type": ["string", "null"] },
+        "version": { "type": ["string", "null"] },
+        "base": { "type": "string", "pattern": "^base/[a-z0-9-]+:[0-9]+$" },
+        "platform": { "type": "string" },
+        "needs": { "enum": ["pull", "publisher", "yours", "checkout"] },
+        "image": { "type": ["string", "null"] },
+        "unpublished": { "type": ["string", "null"] },
+        "level": { "type": ["string", "null"] },
+        "inputs": { "type": "array", "items": { "$ref": "#/$defs/input" } },
+        "install": { "type": ["string", "null"] },
+        "parts": { "type": "array", "items": { "$ref": "#/$defs/part" }, "description": "added: what the app's image holds, each part's licence and exact source (parts.toml); only for apps whose image is made from this repository's sources" },
+        "licences": { "type": "string", "description": "added: the parts' licences as one SPDX expression" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "required": ["id", "kind", "file", "how", "sha256", "unpinned", "url", "size", "where"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["file", "folder"] },
+        "file": { "type": "string" },
+        "how": { "enum": ["built", "publisher", "yours"] },
+        "sha256": { "type": ["array", "null"], "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" } },
+        "unpinned": { "type": ["string", "null"] },
+        "url": { "type": "array", "items": { "type": "string" } },
+        "size": { "type": ["integer", "null"], "minimum": 0 },
+        "where": { "type": ["string", "null"] }
+      }
+    },
+    "part": {
+      "type": "object",
+      "required": ["id", "title", "version", "licence", "home", "what", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+        "title": { "type": "string" },
+        "version": { "type": ["string", "null"] },
+        "licence": { "type": "string", "description": "an SPDX licence expression" },
+        "home": { "type": "string" },
+        "what": { "type": "string" },
+        "source": { "$ref": "#/$defs/source" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "description": "where the part's exact source is: an archive and its sha256; a git repository and its commit or tag (or why it is not pinned); or this repository's folder at the release's tag (ours)",
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "ours": { "const": true },
+        "git": { "type": "string" },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "tag": { "type": "string" },
+        "unpinned": { "type": "string" }
+      }
+    }
+  }
+}

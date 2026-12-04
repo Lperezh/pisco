@@ -25,6 +25,7 @@ The idea is winepak's (a packaged program that just works), with what Lutris, Bo
 | [sessions.md](sessions.md) | sessions (what a player does, scripted) and what "the app works" means |
 | [distribution.md](distribution.md) | what may be published (the recipe, never what is made of the user's files) and how an app is named |
 | [local.md](local.md) | PISCO on a person's computer: the local server's address, its API (`/v1/`), and the events of a build a page follows |
+| [catalogue.md](catalogue.md) | the catalogue (`index.json`, its JSON Schema) and `parts.toml`: what the official images hold, under which licences, from which sources |
 | [host.md](host.md) | what a host gives an app's module: version 0, not stable (generated from the sources) |
 | [platforms/](platforms/) | each platform's `[run]`, its drive, and what is particular to it: [windows](platforms/windows.md) (`windows-x86`, `windows-x64`, `xbox-series`), [linux-x64](platforms/linux-x64.md), [microvm-x64](platforms/microvm-x64.md), [ps5](platforms/ps5.md), [dos](platforms/dos.md), [atari-2600](platforms/atari-2600.md), [atari-800xl](platforms/atari-800xl.md) |
 
