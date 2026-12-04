@@ -59,6 +59,37 @@ jobs:
           if $run --version > version.txt; then cat version.txt; grep -qx "pisco $v" version.txt; else file target/${{ matrix.target }}/release/pisco; fi
       - uses: actions/upload-artifact@v4
         with: { name: "bin-${{ matrix.os }}-${{ matrix.cpu }}", path: "target/${{ matrix.target }}/release/pisco\ntarget/${{ matrix.target }}/release/lifter", if-no-files-found: error }
+  installers:
+    # No tool left to the person (docs/images.md#recipes): on each machine a release is made for, with nothing
+    # installed by hand, Tag's files (an Inno Setup installer and the cabinet in it, read inside pisco) are its lock's,
+    # and narbacular-drop is installed from DigiPen (pisco fetches the compiler). Not on a pull request: it downloads
+    # 85 MB from DigiPen and builds for minutes on each runner. It does not hold the release back
+    needs: [what, binaries]
+    if: ${{ github.event_name != 'pull_request' && needs.what.outputs.stable == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, cpu: x86_64, runner: ubuntu-24.04 }
+          - { os: linux, cpu: arm64, runner: ubuntu-24.04-arm }
+          - { os: macos, cpu: arm64, runner: macos-latest }
+          - { os: macos, cpu: x86_64, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: "bin-${{ matrix.os }}-${{ matrix.cpu }}", path: target/release }
+      - name: "Tag's files and narbacular-drop installed, with nothing installed by hand"
+        env: { SW_NO_CARGO: "1", PISCO_HOME: "${{ runner.temp }}/pisco" }
+        run: |
+          chmod +x target/release/pisco target/release/lifter
+          # (x86-64 macOS on an arm64 runner: under Rosetta, with the x86-64 compiler pisco fetches)
+          p=target/release/pisco; [ "${{ matrix.os }}-${{ matrix.cpu }}" = macos-x86_64 ] && p="arch -x86_64 $p"
+          $p build recipes/tag --yes --files-only
+          $p install narbacular-drop --yes --json > install.ndjson || { tail -5 install.ndjson; exit 1; }
+          grep '"event":"step-done"' install.ndjson
+          $p list | grep '^narbacular-drop '
   hosts:
     needs: what
     if: needs.what.outputs.bun == 'true'

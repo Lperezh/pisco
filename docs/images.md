@@ -99,11 +99,17 @@ opt = "-O1"
 
 What the steps do here:
 
-- `innosetup`: `innoextract` (tools/setup-toolchain.sh innoextract, or INNOEXTRACT); every folder of the installer's
-  other than `{app}` must have a place in `map`.
-- `zip`: read by `pisco` (stored or deflated); `wise` and `installshield`: read by `pisco` too
-  (`crates/pisco/src/installers.rs`), without running either installer.
-- `cab`: `cabextract` on the builder's machine (the system's package cabextract, or CABEXTRACT: [the toolchain](#the-toolchain)).
+Every step is read inside `pisco` (`crates/pisco/src/installers.rs`), without running the installer and without
+an outside tool, on every machine a release is made for:
+
+- `innosetup`: read with the [inno](https://crates.io/crates/inno) crate, as innoextract 1.9 gives it with
+  `--extract`: each `{constant}` a folder of its name (`{app}` is `app`), every language and component, the
+  installer's temporary files left out, the folders of its `[Dirs]` made. Every folder other than `{app}` must have
+  a place in `map`. Two files for one path with different bytes are refused (innoextract chooses by their versions
+  and times, which `pisco` does not). Tag's and Narbacular Drop's extractions are innoextract's, byte for byte.
+- `zip`: stored or deflated; `wise` and `installshield`: read from their formats.
+- `cab`: read with the [cab](https://crates.io/crates/cab) crate (stored, MSZIP and LZX), as `cabextract -F`
+  gives the named files.
 - `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder
   or below it, where the lifter finds the DLLs beside the exe.
 - `[warmup]`: the image is run in Node until `frames` presents (SW_EXIT_FRAMES), D3DCompile logging each source
@@ -149,7 +155,7 @@ its program. What the machine needs besides:
 |---|---|
 | run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
 | see and play one (`pisco open`) | Node 24 (it serves the page) and a browser with WebGPU |
-| build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl, tar and xz. The compiler is fetched ([below](#the-toolchain)) |
+| build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco` |
 | take a recipe from a git source | git |
 
 The experimental release runs apps with no Node at all ([the Bun host](#the-experimental-bun-host)).
@@ -351,13 +357,12 @@ archive, and refuses a download with another sha256 without keeping it:
 | Tool | When | Where it comes from |
 |---|---|---|
 | wasi-sdk 34 (clang, wasm-ld) | every build | its publisher's archive, for all four machines (about 190 MB) |
-| innoextract 1.9 | a recipe's `innosetup` step | its publisher's static binary on x86-64 Linux; elsewhere the system's package `innoextract` |
-| cabextract 1.11 | a recipe's `cab` step | the system's package `cabextract` (its publisher has no binary) |
 
-When neither the publisher's binary nor the system's program is there, `pisco` names the package to install.
-`WASI_SDK`, `INNOEXTRACT` and `CABEXTRACT` name other copies. In a checkout, where `tools/setup-toolchain.sh` puts
-them (`~/tools`) comes first. `pisco toolchain` says where each tool is. `pisco toolchain fetch <tool>...` fetches
-them now, before the first build.
+The installers a recipe's steps take apart need no tool: `pisco` reads them itself ([Recipes](#recipes)).
+innoextract and cabextract stay in the lock for `tools/setup-toolchain.sh` only, to compare `pisco`'s extraction
+with theirs. `WASI_SDK` names another wasi-sdk. In a checkout, where `tools/setup-toolchain.sh` puts it (`~/tools`)
+comes first. `pisco toolchain` says where it is. `pisco toolchain fetch wasi-sdk` fetches it now, before the first
+build.
 
 ## The store
 
@@ -421,11 +426,12 @@ build.
 manifest digest is the last line on stdout):
 
 1. **the source**: its sha256 against the recipe's;
-2. **extraction** (the extractors: [the toolchain](#the-toolchain)): `innoextract` into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
+2. **extraction** (read inside `pisco`, [Recipes](#recipes)): into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
    sets the extracted `{app}` against another installation (a Wine prefix's) and prints the differences. Each
-   `cab` step is taken out of its cabinet with `cabextract`, once per cabinet and list of files, into
-   `<cache>/extract/<sha256>-innosetup-cab-<key>`; a missing `cabextract` stops the build and names its package.
-   A zip is read by `pisco` itself (`<cache>/extract/<sha256>-zip`). `copy` step's files are copied into the
+   `cab` step is taken out of its cabinet once per cabinet and list of files, into
+   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`. With
+   `--files-only` the build stops here: the app's files are checked against the recipe's lock, and nothing is
+   compiled (no compiler is fetched). `copy` step's files are copied into the
    extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s;
 3. **lifting**: the lifter and clang on the lifted C, once per **lift key**: the sha256 of the images the lifter
    reads (the exe and every shipped DLL that is not `builtin`), the lifter (its version and a hash of its sources
