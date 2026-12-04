@@ -127,6 +127,7 @@ fn version(root: &Path) {
 /// Which program runs them is kit::host's (a kit's Bun host, or node)
 fn run(root: &Path, a: &Args) -> R<()> {
     let Some(what) = a.pos.first() else { usage() };
+    app_words(a, "run")?;
     kit::require(root)?;
     let image = store::resolve_image(what)?;
     let img = oci::open(&image)?;
@@ -145,6 +146,15 @@ fn run(root: &Path, a: &Args) -> R<()> {
     std::process::exit(st.code().unwrap_or(1));
 }
 
+/// The app's arguments go after `--`: words after the image without it were dropped, and the app ran without them
+/// (Doom's timedemo, `-timedemo demo1`, then ran as the game, and met a case the lifter had missed)
+fn app_words(a: &Args, cmd: &str) -> R<()> {
+    if a.pos.len() > 1 {
+        let words = a.pos[1..].join(" ");
+        return Err(format!("{words}: the app's arguments go after `--` (pisco {cmd} {} -- {words})", a.pos[0]));
+    }
+    Ok(())
+}
 /// Whether the app draws to a screen: a Windows or console app with a display, or a machine that is one
 fn has_screen(config: &serde_json::Value) -> bool {
     config["run"]["display"].is_string() || matches!(config["platform"].as_str(), Some("atari-2600" | "atari-800xl" | "ps5" | "dos"))
@@ -155,6 +165,7 @@ fn has_screen(config: &serde_json::Value) -> bool {
 /// not in the store's saves/)
 fn open(root: &Path, a: &Args) -> R<()> {
     let Some(what) = a.pos.first() else { usage() };
+    app_words(a, "open")?;
     kit::require(root)?;
     let image = store::resolve_image(what)?;
     let img = oci::open(&image)?;

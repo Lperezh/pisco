@@ -421,8 +421,18 @@ fn table_bound(prev: &[&Instruction], load_ip: u64, index: Register) -> Option<u
             break;
         }
         if i.mnemonic() == Mnemonic::Cmp && (on_index || on_mem) && is_imm(i.op_kind(1)) {
+            // the guard is a compare whose flags a conditional branch reads, or a `cmov` (a clamp: `cmp ebx,6; lea
+            // ecx,[ebx-4]; cmovb ecx,ebx`), before anything writes them. One whose flags only a `setcc` reads is not
+            // (Doom's EV_DoFloor: `cmp edx,9; setne r13b; shl r13d,19` on the index's first copy, its guard
+            // `cmp r12d,12; ja` on another): it is passed over, and the bound looked for further on, or by guard_bound
+            let (mut after, mut guards) = (None, false);
+            for j in prev[..k].iter().rev() {
+                if j.flow_control() == FlowControl::ConditionalBranch { after = Some(j.mnemonic()); guards = true; break; }
+                if matches!(j.mnemonic(), Mnemonic::Cmova | Mnemonic::Cmovae | Mnemonic::Cmovb | Mnemonic::Cmovbe | Mnemonic::Cmovl | Mnemonic::Cmovle | Mnemonic::Cmovg | Mnemonic::Cmovge) { guards = true; break; }
+                if j.rflags_modified() != 0 || j.flow_control() != FlowControl::Next { break; }
+            }
+            if !guards && k > 0 { continue; }
             // the branch after it says whether N is in range
-            let after = if k > 0 { Some(prev[k - 1].mnemonic()) } else { None };
             bound = Some(match after { Some(Mnemonic::Jae) | Some(Mnemonic::Jb) => i.immediate(1), _ => i.immediate(1) + 1 });
             break;
         }
@@ -3823,4 +3833,24 @@ fn gcc_lsda(img: &Image, at: u64, start: u64, end: u64) -> Option<Vec<u64>> {
     }
     if p != table_end { return None; }
     Some(pads)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Doom's EV_DoFloor (doomgeneric, llvm-mingw, -O2), 0x14001df20..0x14001dffa: `cmp edx,9; setne r13b` on the
+    /// switch's index first, its guard `cmp r12d,0xc; ja` later on another copy, the index reloaded from the stack.
+    /// The table has 13 entries; taking the first compare read 10, and case 10 (a turbo floor, met in Doom's attract
+    /// demos) was not lifted
+    #[test]
+    fn a_compare_read_by_setcc_is_not_a_jump_tables_guard() {
+        let hex = "4157415641554154565755534883ec384189d44889cf4531ed83fa09410f95c541c1e5134181c50000f8ffb8ffffffff48c744242800000000488b1d8052020089d148894c2430660f1f8400000000004889f989c2e836e6000085c00f889e0300004c8b3b89c64889f148c1e10749837c0f680075da4901cfb940000000ba060000004531c089c5e8d33602004989c64889c1e84801010089e84d897768488d0d9bfeffff49894e104589661841c7461c00000000b90100000048894c24284183fc0c778b488b4c2430488d153fea020048630c8a4801d1ffe1";
+        let code: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let insns: Vec<Instruction> = iced_x86::Decoder::with_ip(64, &code, 0x1_4001_df20, iced_x86::DecoderOptions::NONE).into_iter().collect();
+        let load = insns.iter().find(|i| i.mnemonic() == Mnemonic::Movsxd).unwrap();
+        assert_eq!(load.ip(), 0x1_4001_dff1);
+        let prev: Vec<&Instruction> = insns.iter().rev().filter(|i| i.ip() <= load.ip()).collect();
+        assert_eq!(table_bound(&prev, load.ip(), Register::RCX), None, "the setne's compare taken as the bound");
+        assert_eq!(guard_bound(&prev, load.ip()), Some(13));
+    }
 }
