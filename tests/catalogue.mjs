@@ -12,7 +12,7 @@
 // whose search is tried too: a release's, bin/pisco of its kit).
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto'; import { execFileSync } from 'node:child_process';
 import { root, readParts, appProblems, partProblems, annotate, spdxOk, licenceOf } from '../tools/parts.mjs';
-import { parseToml } from '../tools/toml.mjs'; import { readListing } from '../tools/listing.mjs';
+import { parseToml } from '../tools/toml.mjs'; import { readListing } from '../tools/listing.mjs'; import { download } from '../tools/measure.mjs';
 const errors = []; const fail = (m) => errors.push(m);
 const all = readParts(); const { parts, apps } = all;
 
@@ -81,12 +81,19 @@ for (const [e, ok] of [['MIT', true], ['GPL-2.0-only WITH Linux-syscall-note', t
   if (spdxOk(e) !== ok) fail(`spdxOk(${JSON.stringify(e)}) is ${!ok}`);
 if (licenceOf(['MIT', 'GPL-1.0-or-later OR Artistic-1.0-Perl', 'MIT']) !== 'MIT AND (GPL-1.0-or-later OR Artistic-1.0-Perl)') fail('licenceOf: not each licence once, an OR in parentheses');
 
+let measuredImage;
 // ---- 2. annotate: a small image layout made here
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-annotate-'));
   const put = (o) => { const b = Buffer.from(JSON.stringify(o)); const h = crypto.createHash('sha256').update(b).digest('hex'); fs.mkdirSync(path.join(dir, 'blobs/sha256'), { recursive: true }); fs.writeFileSync(path.join(dir, 'blobs/sha256', h), b); return { digest: `sha256:${h}`, size: b.length }; };
-  const config = put({ schema: 1, name: 'cowsay' });
-  const m = put({ schemaVersion: 2, config: { mediaType: 'application/vnd.pisco.config.v1+json', ...config }, layers: [], annotations: { 'org.opencontainers.image.title': 'cowsay', 'org.pisco.base': 'base/linux-x64:1' } });
+  const config = put({ schema: 1, name: 'cowsay', abi: 'pisco.host/0', os: 'linux', run: { exe: '/usr/bin/cowsay', args: [] } });
+  // two layers: the second removes a file of the first (a whiteout); two files have the same bytes
+  const layer = (files) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-layer-')); for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), t); }
+    const b = execFileSync('tar', ['--format=ustar', '--sort=name', '-cf', '-', '-C', d, ...Object.keys(files)]); fs.rmSync(d, { recursive: true }); const h = crypto.createHash('sha256').update(b).digest('hex'); fs.writeFileSync(path.join(dir, 'blobs/sha256', h), b); return { mediaType: 'application/vnd.pisco.layer.v1.tar', digest: `sha256:${h}`, size: b.length }; };
+  const module = Buffer.from('wasm'.repeat(100)), mh = crypto.createHash('sha256').update(module).digest('hex'); fs.writeFileSync(path.join(dir, 'blobs/sha256', mh), module);
+  const layers = [layer({ 'usr/bin/cowsay': 'moo '.repeat(1000), 'usr/share/a.cow': 'same', 'usr/share/b.cow': 'same', 'gone/x': 'x' }), layer({ '.wh.gone': '' }),
+    { mediaType: 'application/vnd.pisco.module.v1.wasm', digest: `sha256:${mh}`, size: module.length }];
+  const m = put({ schemaVersion: 2, artifactType: 'application/vnd.pisco.app.v1', config: { mediaType: 'application/vnd.pisco.app.config.v1+json', ...config }, layers, annotations: { 'org.opencontainers.image.title': 'cowsay', 'org.pisco.base': 'base/linux-x64:1' } });
   fs.writeFileSync(path.join(dir, 'index.json'), JSON.stringify({ schemaVersion: 2, manifests: [{ mediaType: 'application/vnd.oci.image.manifest.v1+json', ...m }] }));
   const d = annotate(dir, 'cowsay', '0.0.0', 'abc123');
   const index = JSON.parse(fs.readFileSync(path.join(dir, 'index.json'), 'utf8'));
@@ -99,7 +106,10 @@ if (licenceOf(['MIT', 'GPL-1.0-or-later OR Artistic-1.0-Perl', 'MIT']) !== 'MIT 
   if (!/GPL-3\.0-only/.test(got['org.opencontainers.image.licenses'] ?? '') || !spdxOk(got['org.opencontainers.image.licenses'])) fail(`annotate: org.opencontainers.image.licenses is ${got['org.opencontainers.image.licenses']}`);
   if (!JSON.parse(got['org.pisco.parts']).some((p) => p.title === 'Perl' && p.sha256 === parts.perl.sha256)) fail('annotate: org.pisco.parts does not have perl\'s source');
   if (annotate(dir, 'cowsay', '0.0.0', 'abc123') !== d) fail('annotate: not the same manifest when run again');
-  fs.rmSync(dir, { recursive: true, force: true });
+  // what a page fetches of it: cowsay and one of the two same files; the removed one not
+  const dl = await download(dir);
+  if (dl.files !== 2 || dl.file_bytes !== 4004 || dl.module_bytes !== 400 || !(dl.gzip < dl.bytes)) fail(`measure download: ${JSON.stringify(dl)}: 2 files of 4004 bytes, a module of 400, smaller compressed expected`);
+  measuredImage = dir;
 }
 
 // ---- 3. the catalogue against its schema (the part of JSON Schema it uses: type, const, enum, pattern, minimum,
@@ -131,21 +141,28 @@ let catalogueApps = 0;
   fs.writeFileSync(path.join(tmp, 'sources.toml'), '[sources]\n');
   const pisco = path.resolve(root, process.env.PISCO || 'target/release/pisco');
   try {
-    execFileSync('node', [path.join(root, 'tools/catalogue.mjs'), '--out', path.join(tmp, 'site'), '--sources', path.join(tmp, 'sources.toml')], { env: { ...process.env, PISCO: pisco }, stdio: ['ignore', 'pipe', 'pipe'] });
-    const index = JSON.parse(fs.readFileSync(path.join(tmp, 'site/index.json'), 'utf8'));
+    // a measurement of cowsay, as tools/publish.sh records it
+    const version = execFileSync(pisco, ['--version'], { encoding: 'utf8' }).match(/^pisco (\S+)/m)[1];
+    fs.writeFileSync(path.join(tmp, 'times.json'), JSON.stringify({ how: 'a test', first_seconds: 1.5, end_seconds: 2 }));
+    fs.writeFileSync(path.join(tmp, 'poster.txt'), '< moo >\n');
+    execFileSync('node', [path.join(root, 'tools/measure.mjs'), 'record', 'cowsay', version, measuredImage, path.join(tmp, 'times.json'), path.join(tmp, 'site'), '--poster', path.join(tmp, 'poster.txt')], { stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('node', [path.join(root, 'tools/catalogue.mjs'), '--out', path.join(tmp, 'site/catalogue'), '--sources', path.join(tmp, 'sources.toml'), '--measured', path.join(tmp, 'site/measured')], { env: { ...process.env, PISCO: pisco }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const index = JSON.parse(fs.readFileSync(path.join(tmp, 'site/catalogue/index.json'), 'utf8'));
     validate(schema, index).forEach((e) => fail(`index.json ${e} (docs/spec/catalogue.schema.json)`));
     catalogueApps = index.apps.length;
+    const cow = index.apps.find((a) => a.app === 'cowsay');
+    if (cow?.measured?.first_seconds !== 1.5 || cow?.download?.files !== 2 || cow?.media?.poster !== `/media/cowsay/${version}/poster.txt` || !fs.existsSync(path.join(tmp, 'site', cow.media.poster))) fail(`index.json: cowsay's measurement is not what was recorded: ${JSON.stringify({ measured: cow?.measured, download: cow?.download, media: cow?.media })}`);
     for (const a of index.apps) if (apps[a.app] && a.licences !== licenceOf(a.parts.map((p) => p.licence))) fail(`index.json: ${a.app}: its licences are not its parts'`);
     for (const [app] of Object.entries(apps)) if (!index.apps.find((a) => a.app === app)?.parts) fail(`index.json: ${app}: no parts`);
     // what pisco search reads (name, display_name, base, install), with no checkout: a folder with the registry's file
     fs.mkdirSync(path.join(tmp, 'kit/packaging'), { recursive: true }); fs.copyFileSync(path.join(root, 'packaging/registry.toml'), path.join(tmp, 'kit/packaging/registry.toml'));
     for (const p of [pisco, process.env.PISCO_RELEASED].filter(Boolean)) {
-      const env = { ...process.env, PISCO_HOME: path.join(tmp, 'home'), PISCO_CATALOGUE: path.join(tmp, 'site/index.json'), ...(p === pisco ? { SW_ROOT: path.join(tmp, 'kit') } : {}) };
+      const env = { ...process.env, PISCO_HOME: path.join(tmp, 'home'), PISCO_CATALOGUE: path.join(tmp, 'site/catalogue/index.json'), ...(p === pisco ? { SW_ROOT: path.join(tmp, 'kit') } : {}) };
       const out = execFileSync(p, ['search', 'cow'], { cwd: tmp, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
       if (!/^cowsay\s.*pisco install cowsay$/m.test(out)) fail(`${p} search cow, from the catalogue: ${out.trim() || 'nothing'}`);
     }
   } catch (e) { fail(`tools/catalogue.mjs: ${e.stderr?.toString().trim() || e.message}`); }
-  finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+  finally { fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(measuredImage, { recursive: true, force: true }); }
 }
 
 // ---- 4. a listing read strictly: each change made to recipes/tag/listing.toml must be refused, saying the word
@@ -165,5 +182,5 @@ let catalogueApps = 0;
 }
 
 for (const e of errors) console.error(e);
-if (!errors.length) console.log(`parts.toml: ${Object.keys(parts).length} parts, ${Object.keys(apps).length} apps (the ${published.length} published among them), ${scanned} build scripts read; an image annotated; the catalogue's ${catalogueApps} apps are its schema's, and pisco search reads it`);
+if (!errors.length) console.log(`parts.toml: ${Object.keys(parts).length} parts, ${Object.keys(apps).length} apps (the ${published.length} published among them), ${scanned} build scripts read; an image annotated and measured; the catalogue's ${catalogueApps} apps are its schema's, and pisco search reads it`);
 process.exit(errors.length ? 1 : 0);

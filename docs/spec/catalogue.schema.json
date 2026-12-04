@@ -322,6 +322,156 @@
             }
           },
           "description": "derived from docs/status.md#levels: the level apart from its note, its oracle, the tests that check it, and the day its row last changed"
+        },
+        "measured": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "date",
+            "machine",
+            "host",
+            "how",
+            "first_seconds",
+            "end_seconds",
+            "image"
+          ],
+          "additionalProperties": false,
+          "description": "added, measured by tools/publish.sh when it ran this version's image: its first picture (a program: its first line) and its end, in seconds from the start, on a named machine",
+          "properties": {
+            "date": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            "machine": {
+              "type": "object",
+              "required": [
+                "cpu",
+                "cores",
+                "os",
+                "memory_gb",
+                "node"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {
+                  "type": "string"
+                },
+                "cores": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "os": {
+                  "type": "string"
+                },
+                "memory_gb": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "node": {
+                  "type": "string"
+                }
+              }
+            },
+            "host": {
+              "type": "string"
+            },
+            "how": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "first_seconds": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "end_seconds": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "image": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            }
+          }
+        },
+        "download": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "bytes",
+            "gzip",
+            "files",
+            "file_bytes",
+            "module_bytes"
+          ],
+          "additionalProperties": false,
+          "description": "added, derived from the image: what a page fetches, every file of its drive once and its modules, in bytes and gzip-compressed",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "gzip": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "file_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "module_bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "media": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "poster",
+            "recording"
+          ],
+          "additionalProperties": false,
+          "description": "added: the site's paths of a poster (a frame of our run, or a program's output as text) and a short recording, for apps of our own sources",
+          "properties": {
+            "poster": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "recording": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "play": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "added: a published app's link to the player on the site, /play/<version>/?app=<app>, with &needs=webgpu when it draws (docs/player.md); null otherwise"
         }
       }
     },

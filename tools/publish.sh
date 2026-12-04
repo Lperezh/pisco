@@ -9,7 +9,8 @@
 #                                     pisco build and given the annotations of its parts' licences and sources
 #                                     (parts.toml, tools/parts.mjs: an app whose parts are not all said there is
 #                                     refused before anything is built), run once (what it prints must be what the
-#                                     app is known to print: check; an image that does not run is not pushed), pushed to
+#                                     app is known to print: check; an image that does not run is not pushed),
+#                                     measured for the catalogue, with its poster and recording (measure: out/site/), pushed to
 #                                     <registry>/<app>:<pisco's version> and :latest, then pulled back into an empty
 #                                     store, which checks every blob
 # Environment: PISCO_REGISTRY (default: packaging/registry.toml's images), the credentials pisco push takes
@@ -61,15 +62,43 @@ check() { local app=$1 image=$2 log=out/publish/$1.run.log
     neofetch) SW_STRICT=1 SW_CLOCK=16667 run || return 1; cmp -s "$log" recipes/neofetch/traces/pipe.txt ;;
     cowsay) SW_STRICT=1 run -- "Hello from PISCO" || return 1; grep -q '< Hello from PISCO >' "$log" && grep -q '(oo)' "$log" ;;
     # its timedemo on the null GPU back end, every frame hashed: demo1's frames, then how long it took
-    doom) SW_PACE=off run -- -hashframes -timedemo demo1; grep -q '^timed [0-9]* gametics' "$log" && [ "$(grep -c '^frame ' "$log")" -ge 5000 ] ;;   # (Doom ends a timedemo through its error exit)
+    doom) SW_PACE=off node tools/measure.mjs run "out/publish/$app.times.json" "$log" --first '^frame ' --how "its timedemo on the null GPU (SW_PACE=off, -hashframes -timedemo demo1): the first frame drawn" \
+            -- timeout "${RUN_TIMEOUT:-600}" "$P" run "$image" -- -hashframes -timedemo demo1 < /dev/null; grep -q '^timed [0-9]* gametics' "$log" && [ "$(grep -c '^frame ' "$log")" -ge 5000 ] ;;   # (Doom ends a timedemo through its error exit)
     linux) run; tr -d '\r' < "$log" | grep -q '^Run /init as init process' ;;
     *) echo "tools/publish.sh: $app: no check of what it prints (say one in tools/publish.sh)" >&2; return 1 ;;
   esac; }
 
+# What the release measures of an image, and its media (docs/spec/catalogue.md#what-a-release-measures), into
+# out/site/ as the site lays it out: measured/<app>/<version>.json, media/<app>/<version>/. A program: run as a person
+# runs it (a 100x30 terminal, its own arguments), its first line and its end timed; its output is its poster
+# (poster.txt) and its recording (recording.cast, an asciicast). Doom: its first frame timed in the check above; its
+# poster a frame of our own run and its recording 20 s of it with its sound, in headless Chrome (WebGPU on
+# SwiftShader: tools/run-chrome.mjs; Chrome and ffmpeg needed, said and left out without them). Nothing of it goes
+# into the repository.
+measure() { local app=$1 image=$2 o=out/publish/$1 poster="" recording=""
+  case $app in
+    doom)
+      if command -v "${CHROME:-google-chrome}" > /dev/null && command -v ffmpeg > /dev/null; then
+        rm -f "$o.capture.mp4"
+        CAPTURE=$o.capture.mp4 DURATION=20 TIMEOUT=300 node tools/run-chrome.mjs "$image" > "$o.chrome.log" 2>&1 || true
+        if [ -s "$o.capture.mp4" ]; then
+          ffmpeg -y -loglevel error -ss 12 -i "$o.capture.mp4" -frames:v 1 "$o.poster.png" && poster=$o.poster.png
+          ffmpeg -y -loglevel error -i "$o.capture.mp4" -vf scale=640:-2 -c:v libx264 -crf 28 -preset slow -c:a aac -b:a 64k "$o.recording.mp4" && recording=$o.recording.mp4
+        else echo "tools/publish.sh: $app: no recording from headless Chrome ($o.chrome.log): no poster or recording" >&2; fi
+      else echo "tools/publish.sh: $app: no Chrome or no ffmpeg here: no poster or recording" >&2; fi ;;
+    *)
+      SW_TTY=100x30 node tools/measure.mjs run "$o.times.json" "$o.poster.txt" --cast "$o.recording.cast" --how "pisco run in a 100x30 terminal, its own arguments: its first line, and its end" \
+        -- timeout "${RUN_TIMEOUT:-600}" "$P" run "$image" < /dev/null || { echo "tools/publish.sh: $app: its run for the catalogue failed ($o.poster.txt)" >&2; return 1; }
+      poster=$o.poster.txt recording=$o.recording.cast ;;
+  esac
+  node tools/measure.mjs record "$app" "$version" "$image" "$o.times.json" out/site ${poster:+--poster "$poster"} ${recording:+--recording "$recording"} > /dev/null
+  echo "== $app: measured (out/site/measured/$app/$version.json)$([ -n "$poster" ] && echo ", its poster and recording in out/site/media/$app/$version/")"
+}
+
 case ${1:-} in
   --list) cargo build -q --release -p pisco; list; exit 0 ;;
   --setup) setup "$2"; exit 0 ;;
-  ''|-*) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  ''|-*) sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 cargo build -q --release -p pisco -p pisco-lifter
 version=$("$P" --version | sed -n 's/^pisco //p')
@@ -86,6 +115,7 @@ for app in "$@"; do
   PISCO_VERSION=$version node tools/parts.mjs annotate "out/publish/$app" "$app" > /dev/null
   echo "== $app: run"
   check "$app" "out/publish/$app" || { echo "tools/publish.sh: $app: its image does not run as it should, and is not pushed (out/publish/$app.run.log):" >&2; tail -5 "out/publish/$app.run.log" >&2; exit 1; }
+  measure "$app" "out/publish/$app"
   for tag in "$version" latest; do
     "$P" push "out/publish/$app" "$registry/$app:$tag" | tee "out/publish/$app.push.log"
   done

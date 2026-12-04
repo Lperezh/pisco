@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The catalogue (tools/catalogue.mjs: index.html and index.json, which pisco search reads without a checkout), from the
-# official recipes and the listed sources: when they change on main, and when a release is published (the images it
-# lists are that release's). It is written into out/site/catalogue/, the site's /catalogue/, and kept as this run's
-# artifact `site`, which the site's deployment (cloud/) uploads to https://pisco.rccpr.tech/catalogue/
-# (docs/spec/catalogue.md#where). Nothing is written to gh-pages any more: the catalogue there is pisco 0.2.0's, left as
-# it is for 0.2.x's kits. A prerelease (the experimental Bun host's) changes nothing here.
+# official recipes and the listed sources: when they change on main, when a release is published (the images it lists
+# are that release's), and when the release's images are published (publish.yml: what was measured of each, its
+# site-<app>.tar.gz attached to the release). It is written into out/site/ as the site lays it out (catalogue/,
+# measured/, media/), kept as this run's artifact `site`, and put on https://pisco.rccpr.tech (cloud/: pnpm put) when the
+# site's secrets are there, unless the owner sets the variable PISCO_CLOUD_DEPLOY to 'false'
+# (docs/spec/catalogue.md#where). Nothing is written to gh-pages: the catalogue there is pisco 0.2.0's, left as it is
+# for 0.2.x's kits. A prerelease (the experimental Bun host's) changes nothing here.
 name: catalogue
 on:
   push:
@@ -12,19 +14,35 @@ on:
     paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', '.github/workflows/catalogue.yml']
   release:
     types: [published]
+  workflow_run:
+    workflows: [publish]
+    types: [completed]
   workflow_dispatch:
 permissions:
   contents: read
-concurrency: { group: "catalogue-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "catalogue-${{ github.ref }}", cancel-in-progress: false }   # (a put is not cut off halfway)
 jobs:
   site:
-    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) && !(github.event_name == 'workflow_run' && github.event.workflow_run.event != 'release') }}
     runs-on: ubuntu-latest
+    env:
+      # the site (https://pisco.rccpr.tech, cloud/README.md) is written unless the owner sets PISCO_CLOUD_DEPLOY to 'false'
+      SITE: ${{ vars.PISCO_CLOUD_DEPLOY != 'false' && secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }   # the history: the day each level last changed (tools/listing.mjs)
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - run: node tools/catalogue.mjs --out out/site/catalogue
+      - name: what this version's release measured (site-<app>.tar.gz), when it has been published
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml); mkdir -p out/release
+          gh release download "v$v" -p 'site-*.tar.gz' -D out/release 2> /dev/null || echo "v$v: no measurements attached (yet)"
+          for f in out/release/site-*.tar.gz; do [ -f "$f" ] && tar -xzf "$f" -C out; done; true
+      - run: node tools/catalogue.mjs --out out/site/catalogue --measured out/site/measured
       - uses: actions/upload-artifact@v4
         with: { name: site, path: out/site/, if-no-files-found: error }
+      - name: put on https://pisco.rccpr.tech (the catalogue, and what the release measured)
+        if: env.SITE == 'true'
+        env: { CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_API_TOKEN }}", CLOUDFLARE_ACCOUNT_ID: "${{ secrets.CLOUDFLARE_ACCOUNT_ID }}", LEFTHOOK: "0" }
+        run: corepack enable && cd cloud && pnpm install --frozen-lockfile && pnpm put ../out/site
