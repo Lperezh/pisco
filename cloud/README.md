@@ -2,8 +2,8 @@
 
 One Worker, `pisco-site`, at https://pisco.rccpr.tech, and one R2 bucket, `pisco-files`, declared by the Alchemy stack
 `Pisco` (`apps/infra/alchemy.run.ts`). The Worker serves the static pages (`apps/site/public/`) and the bucket's
-objects. Until the catalogue's page replaces it (C2), the page at `/` is the "Soon" page that the placeholder stack
-`PiscoPlaceholder` showed (`site/soon/`), with its logo, a copy of `docs/img/pisco.png`. Rules for agents: [AGENTS.md](AGENTS.md).
+objects. Until the catalogue's page replaces it (C2), the page at `/` is the "Soon" page, with its logo, a copy of
+`docs/img/pisco.png`. Rules for agents: [AGENTS.md](AGENTS.md).
 
 ## What it serves
 
@@ -68,8 +68,8 @@ through the same code as `pnpm put`: `http://127.0.0.1:8788/play/<version>/?app=
 
 `.github/workflows/cloud.yml` does it: a pull request that touches `cloud/` gets a plan (read-only); a push to `main`
 deploys `prod`, puts the smoke test's file and runs the smoke test, one deploy at a time (the concurrency group
-`site-deploy`). The deploy runs only while the repository variable `PISCO_CLOUD_DEPLOY` is `true`; until the
-switch-over from the placeholder (the stack `PiscoPlaceholder`, `site.yml`) it is unset and merging deploys nothing.
+`site-deploy`). The deploy runs only while the repository variable `PISCO_CLOUD_DEPLOY` is `true`; unset,
+merging deploys nothing. The site moved from its placeholder stack (`PiscoPlaceholder`, now destroyed) on 2026-12-04.
 The secrets are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
 By hand, from `cloud/`, with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set (the token needs Workers Scripts, Workers
