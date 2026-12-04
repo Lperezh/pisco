@@ -10,7 +10,7 @@
 //     apps made only from this repository's sources (docs/spec/distribution.md#registries)
 //   pisco list; pisco remove <name>; pisco search [words]; pisco source add <@ns> <git url> | remove <@ns> | list
 //   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]
-//   pisco open <image | name> [--port <n>] [--no-browser] [-- app arguments]: the app in a browser's page (WebGPU, sound,
+//   pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]: the app in a browser's page (WebGPU, sound,
 //     keyboard and mouse): serves it on this machine (tools/serve.mjs) and opens the page. `pisco run` is Node: no screen
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
 //   pisco inspect <image> [--files]
@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--no-browser] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -87,7 +87,7 @@ fn main() {
                     println!("{name}: pulled into {} (pisco run {name})", app.display()) }) }) }
         "remove" => { let a = parse(&args[1..], &[]); let Some(n) = a.pos.first() else { usage() }; store::remove(n).map(|_| println!("{n}: removed")) }
         "run" => run(&root, &parse(&args[1..], &["session", "saves"])),
-        "open" => open(&root, &parse(&args[1..], &["port"])),
+        "open" => open(&root, &parse(&args[1..], &["port", "browser"])),
         "recipe" => recipe_cmd(&parse(&args[1..], &[])),
         "base" => base_cmd(&root, &parse(&args[1..], &[])),
         "census" => census(&root, &parse(&args[1..], &["from", "libraries", "recipe", "dll-dir"])),
@@ -163,9 +163,17 @@ fn open(root: &Path, a: &Args) -> R<()> {
     println!("{name}: {url}");
     println!("{name}: served from this machine until Ctrl-C. The page needs a browser with WebGPU (it is tested in Chrome): click the page to give it the keyboard and the mouse");
     if !a.flag("no-browser") {
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let opened = Command::new(opener).arg(&url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
-        if !opened { println!("{name}: no browser was opened ({opener}): open the address above in one"); }
+        // --browser <program or macOS app>, or `default` (the system's); otherwise Chrome when it is there, as the page
+        // is tested in it and the system's default may have no WebGPU (Safari before macOS 26)
+        let quiet = |c: &mut Command| c.arg(&url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+        let system = || quiet(&mut Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }));
+        let with = |b: &str| if cfg!(target_os = "macos") { quiet(Command::new("open").args(["-a", b])) } else { Command::new(b).arg(&url).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().is_ok() };
+        let opened = match a.get("browser").map(|b| b.to_string_lossy().into_owned()) {
+            Some(b) if b == "default" => system(),
+            Some(b) => with(&b) || { println!("{name}: {b} could not be started"); false },
+            None => (if cfg!(target_os = "macos") { vec!["Google Chrome"] } else { vec!["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"] }).into_iter().any(with) || system(),
+        };
+        if !opened { println!("{name}: no browser was opened: open the address above in one with WebGPU"); }
     }
     let st = server.wait().map_err(|e| format!("node: {e}"))?;
     std::process::exit(st.code().unwrap_or(0));

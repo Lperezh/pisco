@@ -21,6 +21,7 @@ permissions:
 concurrency: { group: "publish-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   list:
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
     runs-on: ubuntu-24.04
     outputs:
       apps: ${{ steps.list.outputs.apps }}
@@ -44,8 +45,10 @@ jobs:
       matrix:
         app: ${{ fromJson(needs.list.outputs.apps) }}
     runs-on: ubuntu-24.04
-    # a prerelease (the experimental Bun host's, v<version>-bun.<n>) publishes nothing: its kits run v<version>'s images
-    if: ${{ !(github.event_name == 'release' && github.event.release.prerelease) }}
+    # a prerelease (the experimental Bun host's, v<version>-bun.<n>) publishes nothing: its kits run v<version>'s images.
+    # Known by its tag too (a '-' in it): when v0.2.0-bun.1 was published, the event did not say prerelease, and only
+    # the tag check below stopped these jobs
+    if: ${{ !(github.event_name == 'release' && (github.event.release.prerelease || contains(github.event.release.tag_name, '-'))) }}
     timeout-minutes: 120
     permissions:
       contents: read

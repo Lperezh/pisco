@@ -170,9 +170,12 @@ pisco list; pisco remove hello32
 **Run or open.** `pisco run <app>` is the Node host. It has no screen and no keyboard: a program that prints
 (the hellos, fastfetch, cowsay) is all there, and an app that draws (Doom, Narbacular Drop, Tag) runs unseen, its
 frames going to a null GPU. That is what the tests and scripted sessions use, and `pisco run` says so when such an
-app is started from a terminal. `pisco open <app> [--port <n>] [--no-browser] [-- arguments]` is for a person: it
+app is started from a terminal. `pisco open <app> [--port <n>] [--browser <name> | --no-browser] [-- arguments]` is for a person: it
 serves the installed app and the page (`web/browser`) on this machine with `tools/serve.mjs`, prints the address,
-and opens it in the default browser (`open` on macOS, `xdg-open` on Linux; `--no-browser` only prints). The page
+and opens it in Chrome when Chrome is there, otherwise in the system's default browser (`--browser <name>`
+names another: a program, or on macOS an application; `--browser default` is the system's; `--no-browser` only
+prints). Chrome first, because the page is tested in it and a default browser may have no WebGPU (Safari before
+macOS 26), in which case the page only says so in its log. The page
 draws with WebGPU, plays the app's sound and takes the keyboard and the mouse once clicked. It is tested in Chrome.
 What the app saves there stays in the browser's storage, not in `~/.pisco/saves`. Ctrl-C stops the server.
 
