@@ -18,9 +18,12 @@ export interface SiteObject {
 }
 
 const byExtension = new Map([
+  [".avif", "image/avif"],
+  [".cast", "text/plain; charset=utf-8"],
   [".css", "text/css; charset=utf-8"],
   [".html", "text/html; charset=utf-8"],
   [".ico", "image/x-icon"],
+  [".jpg", "image/jpeg"],
   [".js", "text/javascript; charset=utf-8"],
   [".json", "application/json"],
   [".mjs", "text/javascript; charset=utf-8"],
@@ -30,6 +33,7 @@ const byExtension = new Map([
   [".txt", "text/plain; charset=utf-8"],
   [".wasm", "application/wasm"],
   [".webm", "video/webm"],
+  [".webp", "image/webp"],
   [".wgsl", "text/plain; charset=utf-8"],
   [".woff2", "font/woff2"],
 ]);

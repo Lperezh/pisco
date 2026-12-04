@@ -31,11 +31,12 @@ describe("what a request asks for", () => {
   });
 
   it("maps paths to the bucket, a folder or the pages", () => {
-    assert.deepStrictEqual(targetOf("/"), { kind: "assets" });
+    assert.deepStrictEqual(targetOf("/"), { kind: "home" });
+    assert.deepStrictEqual(targetOf("/pisco.png"), { kind: "assets" });
     assert.deepStrictEqual(targetOf("/play/0.3.0/"), {
       kind: "bucket",
       key: "play/0.3.0/index.html",
-      cacheControl: "public, max-age=60",
+      cacheControl: "no-cache",
     });
     assert.deepStrictEqual(targetOf(`/files/sha256/${"a".repeat(64)}`), {
       kind: "bucket",
@@ -43,5 +44,12 @@ describe("what a request asks for", () => {
       cacheControl: "public, max-age=31536000, immutable",
     });
     assert.deepStrictEqual(targetOf("/files/sha256/../x"), { kind: "missing" });
+    assert.deepStrictEqual(targetOf("/catalogue/"), { kind: "catalogue" });
+    assert.deepStrictEqual(targetOf("/catalogue"), { kind: "redirect", location: "/catalogue/" });
+    assert.deepStrictEqual(targetOf("/catalogue/index.json"), {
+      kind: "bucket",
+      key: "catalogue/index.json",
+      cacheControl: "no-cache",
+    });
   });
 });

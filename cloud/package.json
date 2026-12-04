@@ -15,7 +15,8 @@
     "smoke": "vitest run --config vitest.smoke.config.ts",
     "test:rules": "node --test \"tools/oxlint/anti-slop/**/*.test.ts\"",
     "infra:plan": "pnpm --filter @pisco-cloud/infra run plan",
-    "infra:deploy": "pnpm --filter @pisco-cloud/infra run deploy"
+    "infra:deploy": "pnpm --filter @pisco-cloud/infra run deploy",
+    "dev": "node apps/site/scripts/dev.ts"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "0.2.0",
