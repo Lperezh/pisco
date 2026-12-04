@@ -35,7 +35,8 @@ CI=true pnpm infra:plan --stage prod   # read-only: what a deploy of prod would 
 ## Rules
 
 1. **Agents do not deploy.** No `alchemy deploy`, `destroy` or `nuke`, no stage of your own, no object put in a bucket
-   (`pnpm put`, `pnpm smoke:seed`): the owner (or the planning workspace) runs those. An agent runs `plan`, with
+   (`pnpm put`, `pnpm smoke:seed`): `cloud.yml` does that on `main` once the owner sets `PISCO_CLOUD_DEPLOY`, or the
+   owner by hand. An agent runs `plan`, with
    `CI=true`, which stops instead of creating or upgrading a state store. Write the exact command a deploy needs in your report.
 2. **The account is shared.** It holds the owner's other projects. Everything this Stack declares is named
    `pisco-…`. Never change, bind or delete what is not this Stack's. If a plan shows a resource you did not declare,

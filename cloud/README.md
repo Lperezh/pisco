@@ -44,9 +44,15 @@ skipped, and one whose content's sha256 is not its name is refused. Content-addr
 after, so an `index.json` never names a blob that is not there yet. It reads `CLOUDFLARE_API_TOKEN` (R2 write) and
 `CLOUDFLARE_ACCOUNT_ID`.
 
-## Deploying (the owner)
+## Deploying
 
-From `cloud/`, with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set (the token needs Workers Scripts, Workers
+`.github/workflows/cloud.yml` does it: a pull request that touches `cloud/` gets a plan (read-only); a push to `main`
+deploys `prod`, puts the smoke test's file and runs the smoke test, one deploy at a time (the concurrency group
+`site-deploy`). The deploy runs only while the repository variable `PISCO_CLOUD_DEPLOY` is `true`; until the
+switch-over from the placeholder (the stack `PiscoPlaceholder`, `site.yml`) it is unset and merging deploys nothing.
+The secrets are `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
+By hand, from `cloud/`, with `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` set (the token needs Workers Scripts, Workers
 R2 Storage, Workers Routes / custom domains on `rccpr.tech`, and DNS on `rccpr.tech`):
 
 ```sh
