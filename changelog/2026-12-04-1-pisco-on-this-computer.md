@@ -15,6 +15,8 @@ title: PISCO on this computer, for a page
   the compiler, compiled pieces) is kept, and what was half made is removed.
 - **Saves survive:** `pisco open` always uses port 7472. The page keeps an app's saves by its address, so a second
   run finds what the first one saved. Before, each run took a new port and lost them.
+- **No Node to see and play an app:** `pisco open` now serves the player and the app itself, as the same files a web
+  server would serve. Node is needed only by `pisco run`.
 - **No extractor to install:** Inno Setup installers and cabinets are read inside `pisco`, on Linux and macOS,
   x86-64 and arm64. Tag's first build on a clean machine used to stop for cabextract. Tag's and Narbacular Drop's
   files come out byte for byte as innoextract and cabextract gave them, and their locks still match.

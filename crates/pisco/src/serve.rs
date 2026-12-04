@@ -8,7 +8,7 @@
 use crate::recipe::R;
 use crate::{kit, oci, store};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -114,7 +114,15 @@ impl Job {
     }
 }
 
-pub struct Server { root: PathBuf, token: String, port: u16, store_origin: Option<String>, jobs: Mutex<Vec<Arc<Job>>>, queue: Mutex<VecDeque<Arc<Job>>>, wake: Condvar, catalogue: Mutex<Option<(Instant, Value)>> }
+pub struct Server { root: PathBuf, token: String, port: u16, store_origin: Option<String>, jobs: Mutex<Vec<Arc<Job>>>, queue: Mutex<VecDeque<Arc<Job>>>, wake: Condvar, catalogue: Mutex<Option<(Instant, Value)>>,
+    /// the images served over HTTP (docs/spec/image.md#an-image-over-http), by manifest digest, made when first asked for
+    served: Mutex<HashMap<String, Arc<crate::web::Served>>>,
+    /// every file of those drives, by sha256
+    files: Mutex<HashMap<String, crate::web::Place>>,
+    /// images that are not installed, served by their app's name (`pisco open <image folder>`)
+    extra: Mutex<BTreeMap<String, PathBuf>>,
+    /// documents sent compressed, by their content's sha256
+    gz: Mutex<HashMap<String, Arc<Vec<u8>>>> }
 
 /// A token no other origin can guess: 32 bytes of the system's randomness
 fn new_token() -> R<String> {
@@ -138,14 +146,25 @@ pub fn serve(root: &Path, list: bool) -> R<()> {
     println!("pisco: serving PISCO on this computer at http://127.0.0.1:{}/ (API: /v1/, docs/spec/local.md) until Ctrl-C", s.port);
     loop { std::thread::park(); }
 }
+/// The version of the pisco serving on this computer's port, if one is
+pub fn running(port: u16) -> Option<String> {
+    let mut c = TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(500)).ok()?;
+    c.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    write!(c, "GET /v1/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").ok()?;
+    let mut s = String::new();
+    let _ = c.read_to_string(&mut s);
+    let body = s.split("\r\n\r\n").nth(1)?;
+    serde_json::from_str::<Value>(body.trim()).ok()?["pisco"].as_str().map(String::from)
+}
 /// The server, listening, its threads started
-pub fn start(root: &Path) -> R<Arc<Server>> {
+pub fn start(root: &Path) -> R<Arc<Server>> { start_on(root, port()) }
+pub fn start_on(root: &Path, port: u16) -> R<Arc<Server>> {
     kit::require(root)?;
-    let port = port();
     let l = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("127.0.0.1:{port}: {e}{}", if e.kind() == std::io::ErrorKind::AddrInUse { " (another pisco serve or pisco open is running: PISCO on this computer is served on this one port)" } else { "" }))?;
     let token = new_token()?;
     let store_origin = kit::official(root).ok().and_then(|o| o.store);
-    let s = Arc::new(Server { root: root.to_path_buf(), token, port, store_origin, jobs: Mutex::new(Vec::new()), queue: Mutex::new(VecDeque::new()), wake: Condvar::new(), catalogue: Mutex::new(None) });
+    let s = Arc::new(Server { root: root.to_path_buf(), token, port, store_origin, jobs: Mutex::new(Vec::new()), queue: Mutex::new(VecDeque::new()), wake: Condvar::new(), catalogue: Mutex::new(None),
+        served: Mutex::new(HashMap::new()), files: Mutex::new(HashMap::new()), extra: Mutex::new(BTreeMap::new()), gz: Mutex::new(HashMap::new()) });
     let f = info_file();
     if let Some(p) = f.parent() { let _ = std::fs::create_dir_all(p); }
     {
@@ -211,7 +230,7 @@ impl Server {
             let given = req.header("authorization").and_then(|a| a.strip_prefix("Bearer ")).unwrap_or("");
             if !eq_ct(given, &self.token) { error(w, 401, "this changes something: it needs the token (Authorization: Bearer <token>; GET /v1/token from a page of this origin, or $PISCO_HOME/serve.json)")?; return Ok(false); }
         }
-        if !req.path.starts_with("/v1/") { return crate::serve::pages(&self.root, req, w); }
+        if !req.path.starts_with("/v1/") { return self.tree(req, w); }
         let parts: Vec<&str> = req.path.trim_start_matches("/v1/").trim_end_matches('/').split('/').collect();
         let read_body = |r: &mut BufReader<TcpStream>, max: u64| -> std::io::Result<Option<Vec<u8>>> {
             if req.length > max { return Ok(None); }
@@ -528,7 +547,7 @@ pub fn apps(_root: &Path, catalogue: &[Value]) -> R<Vec<Value>> {
         json!({
             "name": a.name, "display_name": c["about"]["display_name"], "version": c["about"]["version"], "platform": c["platform"], "base": c["base"],
             "display": c["run"]["display"], "abi": c["abi"], "manifest": a.image.manifest_digest, "source": a.annotations["org.pisco.source"],
-            "bytes": all, "own_bytes": own, "saves": store::home().join("saves").join(&a.name).is_dir(),
+            "play": format!("/play/{}/?app={}", kit::VERSION, a.name), "bytes": all, "own_bytes": own, "saves": store::home().join("saves").join(&a.name).is_dir(),
             "catalogue": listing,
         })
     }).collect())
@@ -546,13 +565,145 @@ pub fn space(root: &Path) -> Value {
         "cache_dir": cache, "note": "removing the folder home removes it all, the saves included" })
 }
 
-/// What is not the API: nothing yet (pisco open serves the page with tools/serve.mjs)
-pub fn pages(_root: &Path, req: &Req, w: &mut TcpStream) -> std::io::Result<bool> {
-    if req.path == "/" {
-        let body = format!("PISCO {} on this computer. The API: /v1/ (docs/spec/local.md)\n", kit::VERSION);
-        respond(w, 200, &[("Content-Type", "text/plain; charset=utf-8".into())], body.as_bytes())?;
-        return Ok(true);
+/// The image of an app this server serves: one `pisco open` named by its folder, or the installed one
+impl Server {
+    pub fn add_image(&self, name: &str, dir: PathBuf) { self.extra.lock().unwrap().insert(name.to_string(), dir); }
+    fn image_of(&self, app: &str) -> Option<PathBuf> {
+        if let Some(d) = self.extra.lock().unwrap().get(app) { return Some(d.clone()); }
+        (store::check_name(app).is_ok() && oci::is_image(&store::app_dir(app))).then(|| store::app_dir(app))
     }
-    error(w, 404, "not found")?;
-    Ok(req.length == 0)
+    /// An image ready to be served (its drive.json, its files' places), made once per manifest
+    fn served(&self, img: &oci::Image) -> R<Arc<crate::web::Served>> {
+        if let Some(s) = self.served.lock().unwrap().get(&img.manifest_digest) { return Ok(s.clone()); }
+        let s = Arc::new(crate::web::serve_image(img)?);
+        self.files.lock().unwrap().extend(s.files.iter().map(|(k, v)| (k.clone(), v.clone())));
+        self.served.lock().unwrap().insert(img.manifest_digest.clone(), s.clone());
+        Ok(s)
+    }
+    /// A file by its sha256: from the images already served, else every image this server has is read for it
+    fn file(&self, hex: &str) -> Option<crate::web::Place> {
+        if let Some(p) = self.files.lock().unwrap().get(hex) { return Some(p.clone()); }
+        let mut names: Vec<String> = store::installed().map(|l| l.into_iter().map(|a| a.name).collect()).unwrap_or_default();
+        names.extend(self.extra.lock().unwrap().keys().cloned());
+        for n in names {
+            if let Some(img) = self.image_of(&n).and_then(|d| oci::open(&d).ok()) { let _ = self.served(&img); }
+            if let Some(p) = self.files.lock().unwrap().get(hex) { return Some(p.clone()); }
+        }
+        None
+    }
+
+    /// What is not the API: the tree of an image over HTTP (docs/spec/image.md#an-image-over-http), with the page of
+    /// this pisco's version
+    ///   /play/<v>/                         the page (web/browser/index.html as tools/web-export.mjs writes it)
+    ///   /play/<v>/<path>                   web/<path>
+    ///   /images/<app>/<v>/index.json, drive.json, blobs/sha256/<d> (the manifest, the config, the modules)
+    ///   /files/sha256/<hex>                a file of a drive
+    fn tree(&self, req: &Req, w: &mut TcpStream) -> std::io::Result<bool> {
+        if !matches!(req.method.as_str(), "GET" | "HEAD") { error(w, 405, "GET")?; return Ok(req.length == 0); }
+        let v = kit::VERSION;
+        let parts: Vec<&str> = req.path.trim_start_matches('/').split('/').collect();
+        let immutable = "public, max-age=31536000, immutable";
+        match parts.as_slice() {
+            [""] => { let body = format!("PISCO {v} on this computer. The API: /v1/ (docs/spec/local.md); an app: /play/{v}/?app=<name>\n"); respond(w, 200, &[("Content-Type", "text/plain; charset=utf-8".into())], body.as_bytes())?; }
+            ["play", pv, rest @ ..] if *pv == v => {
+                if rest.is_empty() || rest == [""] || rest == ["index.html"] {
+                    match crate::web::page_index(&self.root, v) { Ok(b) => self.document(req, w, "index.html", b)?, Err(e) => error(w, 500, &e)? }
+                } else {
+                    // a file of web/: no part that leaves it
+                    if rest.iter().any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains('\\')) { error(w, 404, "not found")?; return Ok(true); }
+                    let f = self.root.join("web").join(rest.join("/"));
+                    match std::fs::read(&f) { Ok(b) if f.is_file() => self.document(req, w, rest.last().unwrap(), b)?, _ => error(w, 404, "not found")? }
+                }
+            }
+            ["play", pv, ..] => error(w, 404, &format!("this is pisco {v}: its page is /play/{v}/, and it runs the images of that version only (not {pv})"))?,
+            ["images", app, iv, rest @ ..] => {
+                let Some(dir) = self.image_of(app).filter(|_| *iv == v) else { error(w, 404, &format!("no image of {app} for pisco {iv} here (pisco {v}; pisco list)"))?; return Ok(true) };
+                let img = match oci::open(&dir) { Ok(i) => i, Err(e) => { error(w, 500, &e)?; return Ok(true) } };
+                if img.config["abi"] != oci::ABI { error(w, 404, &format!("{app}: built for the host interface {}, and this page is for {}", img.config["abi"], oci::ABI))?; return Ok(true); }
+                match rest {
+                    ["index.json"] => match std::fs::read(dir.join("index.json")) { Ok(b) => self.document(req, w, "index.json", b)?, Err(e) => error(w, 500, &e.to_string())? },
+                    ["drive.json"] => match self.served(&img) { Ok(s) => self.document(req, w, "drive.json", s.drive_json.clone())?, Err(e) => error(w, 500, &e)? },
+                    ["blobs", "sha256", d] => {
+                        // the manifest, the config and the modules; the file layers are served as files
+                        let mut ok = vec![img.manifest_digest.clone(), img.manifest["config"]["digest"].as_str().unwrap_or("").to_string()];
+                        ok.extend(img.manifest["layers"].as_array().into_iter().flatten().filter(|l| l["mediaType"] == oci::MODULE).filter_map(|l| l["digest"].as_str().map(String::from)));
+                        if !ok.iter().any(|x| x.trim_start_matches("sha256:") == *d) { error(w, 404, "not a blob of this image served here (its file layers are its files: drive.json)")?; return Ok(true); }
+                        let f = dir.join("blobs/sha256").join(d);
+                        let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+                        self.ranged(req, w, &f, 0, len, "application/octet-stream", immutable)?;
+                    }
+                    _ => error(w, 404, "not found")?,
+                }
+            }
+            ["files", "sha256", hex] if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) => match self.file(hex) {
+                Some(p) => self.ranged(req, w, &p.blob, p.offset, p.size, "application/octet-stream", immutable)?,
+                None => error(w, 404, "no file of that sha256 in the images here")?,
+            },
+            _ => error(w, 404, "not found")?,
+        }
+        Ok(true)
+    }
+    /// A document (the page's files, index.json, drive.json): short-lived, compressed when the browser takes gzip
+    /// and it is smaller so
+    fn document(&self, req: &Req, w: &mut TcpStream, name: &str, body: Vec<u8>) -> std::io::Result<()> {
+        let mut h: Vec<(&str, String)> = vec![("Content-Type", crate::web::content_type(name).into()), ("Cache-Control", "no-cache".into()), ("Vary", "Accept-Encoding".into())];
+        let gzip = req.header("accept-encoding").is_some_and(|a| a.split(',').any(|e| e.split(';').next().unwrap_or("").trim() == "gzip"));
+        let body = if gzip && body.len() > 1024 {
+            let key = oci::sha256(&body);
+            let z = { let c = self.gz.lock().unwrap().get(&key).cloned(); c }.unwrap_or_else(|| { let z = Arc::new(gzip_bytes(&body)); self.gz.lock().unwrap().insert(key, z.clone()); z });
+            if z.len() < body.len() { h.push(("Content-Encoding", "gzip".into())); z.to_vec() } else { body }
+        } else { body };
+        if req.method == "HEAD" { return respond_head(w, 200, &h, body.len() as u64); }
+        respond(w, 200, &h, &body)
+    }
+    /// Bytes of a file (all, or a Range of them), read from where they are, in pieces
+    fn ranged(&self, req: &Req, w: &mut TcpStream, f: &Path, offset: u64, size: u64, ctype: &str, cache: &str) -> std::io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        let mut h: Vec<(&str, String)> = vec![("Content-Type", ctype.into()), ("Cache-Control", cache.into()), ("Accept-Ranges", "bytes".into())];
+        let (status, from, len) = match req.header("range").and_then(|r| range(r, size)) {
+            Some(Ok((a, b))) => { h.push(("Content-Range", format!("bytes {a}-{b}/{size}"))); (206, a, b - a + 1) }
+            Some(Err(())) => { h.push(("Content-Range", format!("bytes */{size}"))); return respond(w, 416, &h, b""); }
+            None => (200, 0, size),
+        };
+        respond_head(w, status, &h, len)?;
+        if req.method == "HEAD" { return Ok(()); }
+        let mut file = std::fs::File::open(f)?;
+        file.seek(SeekFrom::Start(offset + from))?;
+        std::io::copy(&mut file.take(len), w)?;
+        w.flush()
+    }
+}
+/// `Range: bytes=a-b` (one range) of a body of `size` bytes: (first, last), or Err when it is not satisfiable; None
+/// when there is no range to honour (another unit, several ranges)
+fn range(r: &str, size: u64) -> Option<Result<(u64, u64), ()>> {
+    let spec = r.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') { return None; }
+    let (a, b) = spec.split_once('-')?;
+    let (a, b) = (a.trim(), b.trim());
+    let r = if a.is_empty() {
+        let n: u64 = b.parse().ok()?;
+        if n == 0 || size == 0 { Err(()) } else { Ok((size.saturating_sub(n), size - 1)) }
+    } else {
+        let a: u64 = a.parse().ok()?;
+        let b: u64 = if b.is_empty() { size.saturating_sub(1) } else { b.parse::<u64>().ok()?.min(size.saturating_sub(1)) };
+        if a >= size || a > b { Err(()) } else { Ok((a, b)) }
+    };
+    Some(r)
+}
+fn gzip_bytes(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    out.extend(miniz_oxide::deflate::compress_to_vec(data, 6));
+    out.extend(crate::installers::crc32(data).to_le_bytes());
+    out.extend((data.len() as u32).to_le_bytes());
+    out
+}
+/// The status line and headers of an answer whose body follows (or not: HEAD)
+fn respond_head(w: &mut TcpStream, status: u16, headers: &[(&str, String)], len: u64) -> std::io::Result<()> {
+    let mut h = format!("HTTP/1.1 {status} {}\r\nContent-Length: {len}\r\n", reason(status));
+    for (k, v) in ISOLATION { h.push_str(&format!("{k}: {v}\r\n")); }
+    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("cache-control")) { h.push_str("Cache-Control: no-store\r\n"); }
+    for (k, v) in headers { h.push_str(&format!("{k}: {v}\r\n")); }
+    h.push_str("\r\n");
+    w.write_all(h.as_bytes())?;
+    w.flush()
 }

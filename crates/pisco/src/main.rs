@@ -11,7 +11,7 @@
 //   pisco list; pisco remove <name>; pisco search [words]; pisco source add <@ns> <git url> | remove <@ns> | list
 //   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]
 //   pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]: the app in a browser's page (WebGPU, sound,
-//     keyboard and mouse): serves it on this machine (tools/serve.mjs) and opens the page. `pisco run` is Node: no screen
+//     keyboard and mouse): serves the player and the app on this machine itself (no Node) and opens the page. `pisco run` is Node: no screen
 //   pisco serve: PISCO on this computer for a page, http://127.0.0.1:7472/ with its API (/v1/: docs/spec/local.md)
 //   --json (build, install): the steps as events a page can follow, one JSON object a line (crates/pisco/src/events.rs)
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
@@ -33,6 +33,7 @@ mod serve;
 mod sources;
 mod store;
 mod toolchain;
+mod web;
 
 use recipe::R;
 use serde_json::json;
@@ -148,41 +149,48 @@ fn run(root: &Path, a: &Args) -> R<()> {
 fn has_screen(config: &serde_json::Value) -> bool {
     config["run"]["display"].is_string() || matches!(config["platform"].as_str(), Some("atari-2600" | "atari-800xl" | "ps5" | "dos"))
 }
-/// `pisco open <image | name>`: the app in the browser's page (web/browser: WebGPU, sound, keyboard, mouse), served
-/// from this machine by tools/serve.mjs until Ctrl-C. The page keeps what the app saves (in the browser's own
-/// storage, not in the store's saves/)
+/// `pisco open <image | name>`: the app in the player (web/browser: WebGPU, sound, keyboard, mouse; docs/player.md),
+/// served from this machine by pisco itself until Ctrl-C (serve.rs, web.rs: docs/spec/image.md's tree), or by the
+/// `pisco serve` of this version already running. The page keeps what the app saves (in the browser's own storage,
+/// not in the store's saves/)
 fn open(root: &Path, a: &Args) -> R<()> {
     let Some(what) = a.pos.first() else { usage() };
     kit::require(root)?;
     let image = store::resolve_image(what)?;
     let img = oci::open(&image)?;
     let image = image.canonicalize().map_err(|e| format!("{}: {e}", image.display()))?;
+    let name = img.config["name"].as_str().unwrap_or("app").to_string();
+    let installed = store::home().join("apps").canonicalize().is_ok_and(|apps| image.starts_with(apps));
     // PISCO's one port on this computer (serve::PORT, 7472): the page keeps what an app saves by its origin, port
     // included, so another port would not find the saves of the last run. --port says another
     let port: u16 = match a.get("port") {
         Some(p) => p.to_string_lossy().parse().map_err(|_| format!("--port {}: a port number", p.display()))?,
         None => serve::port(),
     };
-    // (a server just stopped may hold it a moment longer)
-    let free = || std::net::TcpListener::bind(("127.0.0.1", port));
-    if let Err(e) = (0..20).find_map(|_| match free() { Ok(_) => Some(Ok(())), Err(_) => { std::thread::sleep(std::time::Duration::from_millis(100)); None } }).unwrap_or_else(|| free().map(|_| ())) {
-        return Err(format!("127.0.0.1:{port}: {e}: another pisco open or pisco serve has it (one at a time: the page keeps an app's saves by this address)"));
-    }
-    let (mut server, host) = kit::host(root, &img.config, "tools/serve.mjs")?;
-    let mut server = server.arg(port.to_string()).arg(root.join("web")).arg(&image)
-        .stdout(std::process::Stdio::null()).spawn().map_err(|e| format!("{host}: {e} (the page is served by Node: docs/images.md#installing-pisco)"))?;
-    // the app's arguments: the page takes them as &args= (spaces between them)
+    // PISCO on this computer is served by pisco itself (crates/pisco/src/serve.rs, web.rs): the page of this version
+    // and the image, as docs/spec/image.md's tree; no Node. A pisco serve of this version already there serves it
+    let running = serve::running(port);
+    let server = match &running {
+        Some(v) if v == kit::VERSION && installed => None,
+        Some(v) if v == kit::VERSION => return Err(format!("{}: a pisco serve is running on 127.0.0.1:{port}, and serves installed apps only: install it (pisco install), or stop that one", image.display())),
+        Some(v) => return Err(format!("127.0.0.1:{port}: pisco {v} is serving there, and this is pisco {}: stop it first", kit::VERSION)),
+        None => {
+            // (a server just stopped may hold the port a moment longer)
+            let mut tries = 0;
+            let s = loop {
+                match serve::start_on(root, port) { Ok(s) => break s, Err(e) if tries >= 20 => return Err(format!("{e} (one at a time: the page keeps an app's saves by this address)")), Err(_) => { tries += 1; std::thread::sleep(std::time::Duration::from_millis(100)); } }
+            };
+            if !installed { s.add_image(&name, image.clone()); }
+            Some(s)
+        }
+    };
+    // the player (docs/player.md): this app, started at once; its arguments as &args= (spaces between them)
     let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-    let url = format!("http://127.0.0.1:{port}/browser/index.html?image=/files/0/{}", if a.rest.is_empty() { String::new() } else { format!("&args={}", enc(&a.rest.join(" "))) });
-    let up = (0..100).any(|_| {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() { return true; }
-        if server.try_wait().ok().flatten().is_some() { return false; }
-        std::thread::sleep(std::time::Duration::from_millis(50)); false
-    });
-    if !up { let _ = server.kill(); return Err(format!("tools/serve.mjs did not start on port {port}")); }
-    let name = img.config["name"].as_str().unwrap_or("the app");
+    let url = format!("http://127.0.0.1:{port}/play/{}/?app={}&autostart=1{}", kit::VERSION, enc(&name), if a.rest.is_empty() { String::new() } else { format!("&args={}", enc(&a.rest.join(" "))) });
     println!("{name}: {url}");
-    println!("{name}: served from this machine until Ctrl-C. The page needs a browser with WebGPU (it is tested in Chrome): click the page to give it the keyboard and the mouse");
+    if server.is_some() { println!("{name}: served from this machine until Ctrl-C. The page needs a browser with WebGPU (it is tested in Chrome): click the page to give it the keyboard and the mouse"); }
+    else { println!("{name}: served by the pisco serve already running on 127.0.0.1:{port}"); }
+    let name = name.as_str();
     if !a.flag("no-browser") {
         // --browser <program or macOS app>, or `default` (the system's); otherwise Chrome when it is there, as the page
         // is tested in it and the system's default may have no WebGPU (Safari before macOS 26)
@@ -196,8 +204,8 @@ fn open(root: &Path, a: &Args) -> R<()> {
         };
         if !opened { println!("{name}: no browser was opened: open the address above in one with WebGPU"); }
     }
-    let st = server.wait().map_err(|e| format!("node: {e}"))?;
-    std::process::exit(st.code().unwrap_or(0));
+    if server.is_some() { loop { std::thread::park(); } }
+    Ok(())
 }
 
 /// `pisco base <base> [--check]`: what a base promises (docs/spec/base.md); --check: its provides against what its
