@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { NodeServices } from "@effect/platform-node";
+import { assert, describe, it, layer } from "@effect/vitest";
+import { Effect, FileSystem, Layer, Path } from "effect";
+import { sha256Hex } from "../scripts/objects.ts";
+import { putTree } from "../scripts/put-tree.ts";
+import { smokeKey, writeSmokeTree } from "../scripts/smoke-tree.ts";
+import { LocalSite, localStore } from "./local-site.ts";
+import { rawGet } from "./raw-get.ts";
+import { fileByRange, fileCompressed, fileWhole, pageIsIsolated } from "./smoke-checks.ts";
+
+const site = Layer.provideMerge(localStore, LocalSite.layer);
+const environment = Layer.mergeAll(site, NodeServices.layer);
+
+const wasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+
+const text = (value: string) => new TextEncoder().encode(value);
+
+const index = text(JSON.stringify({ schemaVersion: 2, manifests: [] }, null, 2).repeat(40));
+
+const writeTree = Effect.fn("writeTree")(function* (files: ReadonlyMap<string, Uint8Array>) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "pisco-tree-" });
+
+  for (const [key, body] of files) {
+    yield* fs.makeDirectory(path.join(root, path.dirname(key)), { recursive: true });
+    yield* fs.writeFile(path.join(root, key), body);
+  }
+
+  return root;
+});
+
+layer(environment)("the site", (it) => {
+  it.effect("serves the smoke test's file whole, by range and compressed, from a page that is isolated", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "pisco-smoke-" });
+      yield* writeSmokeTree(root);
+      yield* putTree(root);
+      yield* pageIsIsolated(url);
+      yield* fileWhole(url);
+      yield* fileByRange(url);
+      yield* fileCompressed(url);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("puts an immutable object once, and a short-lived one every time", () =>
+    Effect.gen(function* () {
+      const root = yield* writeTree(
+        new Map([
+          [`images/doom/9.9.9/blobs/sha256/${sha256Hex(wasm)}`, wasm],
+          ["images/doom/9.9.9/index.json", index],
+        ]),
+      );
+
+      const first = yield* putTree(root);
+      const second = yield* putTree(root);
+      assert.deepStrictEqual([first.put, first.skipped], [2, 0]);
+      assert.deepStrictEqual([second.put, second.skipped], [1, 1]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a content-addressed name that is not its content's sha256", () =>
+    Effect.gen(function* () {
+      const root = yield* writeTree(new Map([[`files/sha256/${"0".repeat(64)}`, text("not that")]]));
+      const error = yield* Effect.flip(putTree(root));
+      assert.strictEqual(error._tag, "TreeError");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names a module's and an index's type, and keeps the index short-lived", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+      const blob = yield* rawGet(`${url}/images/doom/9.9.9/blobs/sha256/${sha256Hex(wasm)}`);
+      assert.strictEqual(blob.headers["content-type"], "application/wasm");
+      assert.strictEqual(blob.headers["cache-control"], "public, max-age=31536000, immutable");
+      const json = yield* rawGet(`${url}/images/doom/9.9.9/index.json`, { "Accept-Encoding": "gzip" });
+      assert.strictEqual(json.headers["content-type"], "application/json");
+      assert.strictEqual(json.headers["content-encoding"], "gzip");
+      assert.strictEqual(json.headers["cache-control"], "public, max-age=60");
+    }),
+  );
+
+  it.effect("answers a range past the end with 416, HEAD with the size, and a known ETag with 304", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+      const file = `${url}/${smokeKey()}`;
+      const past = yield* rawGet(file, { Range: "bytes=99999999-" });
+      assert.strictEqual(past.status, 416);
+      const head = yield* rawGet(file, { "Accept-Encoding": "identity" }, "HEAD");
+      assert.strictEqual(head.status, 200);
+      assert.isAbove(Number(head.headers["content-length"]), 0);
+      const again = yield* rawGet(file, { "Accept-Encoding": "identity", "If-None-Match": head.headers["etag"] ?? "" });
+      assert.strictEqual(again.status, 304);
+      assert.strictEqual(again.headers["cross-origin-embedder-policy"], "require-corp");
+    }),
+  );
+
+  it.effect("sends a release's page to its folder, refuses odd paths and writes", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+      const bare = yield* rawGet(`${url}/play/0.3.0`);
+      assert.strictEqual(bare.status, 301);
+      assert.strictEqual(bare.headers["location"], "/play/0.3.0/");
+
+      for (const odd of ["/files/sha256/.hidden", "/images/doom", "/files/sha256/nothing-here", "/media//x"]) {
+        assert.strictEqual((yield* rawGet(`${url}${odd}`)).status, 404, odd);
+      }
+
+      const posted = yield* rawGet(`${url}/`, {}, "POST");
+      assert.strictEqual(posted.status, 405);
+      assert.strictEqual(posted.headers["cross-origin-opener-policy"], "same-origin");
+    }),
+  );
+});
+
+describe("the smoke test's file", () => {
+  it("compresses well and is the same every time", () => {
+    assert.match(smokeKey(), /^files\/sha256\/[0-9a-f]{64}$/);
+    assert.strictEqual(smokeKey(), smokeKey());
+  });
+});

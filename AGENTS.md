@@ -7,6 +7,8 @@ are installed and published? The contract is [docs/spec/](docs/spec/README.md): 
 it points you to. Change the spec in the same pull request (rule 7); `tests/run.sh spec` checks the lists match the
 code.
 
+Working in `cloud/` (the site on Cloudflare, a pnpm workspace of its own)? Read [cloud/AGENTS.md](cloud/AGENTS.md).
+
 Write in the project's plain style: short sentences, what was measured, no marketing.
 
 ## Commands
