@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Doom"
+subtitle = "with Freedoom"
+year = 1993
+maker = "id Software (the engine); the Freedoom project (the levels, pictures and sounds)"
+blurb = "The 1993 shooter's engine, built as an Xbox Series app, playing Freedoom's free levels."
+about = """
+The engine of Doom, as doomgeneric keeps it, built from its source as a program for the Xbox Series. Its
+levels, pictures and sounds are Freedoom's: a free set made by its community to stand in for the original's.
+
+PISCO runs the console program as it is. Its drawing goes to your graphics card through WebGPU, its sound to your
+speakers, and it reads the keyboard or a gamepad.
+"""
+devices = ["keyboard", "gamepad"]
+controls = [
+  ["Arrows", "move and turn"],
+  ["Ctrl", "fire"],
+  ["Space", "open doors, use"],
+  ["Shift", "run"],
+  [", and .", "step aside"],
+  ["Enter", "choose"],
+  ["Esc", "the menu"],
+  ["A gamepad", "sticks move, B or the right trigger fires, A uses"],
+]
+saves = "Saved games are kept in this browser, for this site; with pisco, in a folder of your computer."

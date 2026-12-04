@@ -28,6 +28,7 @@ schema 1, and none is removed or changes its meaning. `pisco` 0.2.0 reads `schem
 | `pisco` | the version of the `pisco` that wrote it; the images it names are that version's |
 | `images` | where the official images are (`<images>/<app>:<pisco>`) |
 | `apps` | one entry per app, below |
+| `without_recipe` | added: apps that run but have no recipe yet (Daggerfall, the PS5 demo, Stockfish): each a [listing](#listings), with `app`, `base`, `platform`, `state` (how far it runs), `why` (why there is no recipe) and `needs_gpu`. `pisco install` cannot install them, so they are not in `apps` |
 
 Each app:
 
@@ -49,11 +50,56 @@ Each app:
 | `install` | the command that installs it, or null |
 | `parts` | added: what its image holds, for an app made from this repository's sources ([below](#parts)) |
 | `licences` | added: its parts' licences as one SPDX expression |
+| `type` | added: its [listing](#listings)'s |
+| `title` | added: its [listing](#listings)'s |
+| `subtitle` | added: its [listing](#listings)'s, or null when it has none |
+| `year` | added: its [listing](#listings)'s, or null when it has none |
+| `maker` | added: its [listing](#listings)'s |
+| `publisher` | added: its [listing](#listings)'s, or null when it has none |
+| `blurb` | added: its [listing](#listings)'s |
+| `about` | added: its listing's, as a list of paragraphs |
+| `devices` | added: its [listing](#listings)'s |
+| `controls` | added: its listing's, each `{ keys, does }` |
+| `saves` | added: its [listing](#listings)'s, or null when it has none |
+| `get` | added: its listing's `[get.<input>]`, each `{ how, page }` (`page` null when there is none), or null |
+| `build` | added: its listing's `[build]`, or null |
+| `needs_gpu` | added, derived: whether it draws, so a page can say what is missing before it fetches anything (the player's `needs=webgpu`, [docs/player.md](../player.md)). Decided as the player decides it from the config (`web/image.mjs`: a Windows app draws when it has a `run.display`; a Linux app or a machine's does not; the consoles', the PS5's, DOS's and the Ataris' always do) |
+| `checked` | added, derived from [status.md](../status.md#levels): `level` (`builds`, `starts`, `plays`) apart from its `note`, the `oracle`, the `tests` (steps of `tests/run.sh`), and `date`, the day the app's row there last changed (from git; null where the history is not there) |
 <!-- /catalogue-app -->
 
 `tests/catalogue.mjs` (`tests/run.sh spec`) checks that what `tools/catalogue.mjs` writes is what the schema says,
 the schema lists every field above and no other (`additionalProperties` is false, so that the writer is checked),
 and `pisco search` reads the file.
+
+## Listings
+
+What a person reads about an app is written beside its recipe, in `recipes/<app>/listing.toml`, for a person who is
+not a developer. A builder ignores it: the recipe stays what a builder reads. Every official recipe has one; a listed
+source's recipe may (one that cannot be read is left out of its entry, and said). An app that runs but has no recipe
+yet has its listing in `listings/<app>.toml`, with three keys more: `base`, `state` and `why`. The catalogue reads
+them strictly (`tools/listing.mjs`): an unknown key, a missing one or a wrong kind is an error.
+
+<!-- listing-keys -->
+| Key | Required | Means |
+|---|---|---|
+| `schema` | yes | 1 |
+| `type` | yes | `game`, `program` (something that prints, or a system) or `test` (ours, or a sample, there to check PISCO) |
+| `title` | yes | its name, alone: "Tag" |
+| `subtitle` | no | what tells it apart: "The Power of Paint", "Atari 2600" |
+| `year` | no | the year it came out, when known |
+| `maker` | yes | who made it |
+| `publisher` | no | who gives it out, when not its maker: "DigiPen" |
+| `blurb` | yes | one line, at most 120 characters |
+| `about` | yes | one or two short paragraphs, blank lines between them |
+| `devices` | yes | what it takes from the person: `keyboard`, `mouse`, `gamepad` (none for a program that only prints). Called `devices`, not `inputs`, because an app's `inputs` are its files |
+| `controls` | no | `[keys, what they do]` pairs |
+| `saves` | no | what it keeps, and where: in the browser, on the computer |
+| `[get.<input>]` | for each input the person gives or that is fetched | `how`: where a person gets the file, in their words; `page`: the page for it (`https://`) |
+| `[build]` | no | measured: a build from nothing on a person's machine: `seconds`, `installed_bytes`, the `machine` and the `date` |
+<!-- /listing-keys -->
+
+Nothing in a listing is copied from a game we do not build: no picture, and no words of its maker's. What is
+derived (`needs_gpu`, `checked`, and what a release measures) is never typed in a listing.
 
 ## Parts
 

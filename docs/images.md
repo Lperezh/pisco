@@ -233,7 +233,9 @@ process that made it, and one whose process is no longer running is removed).
 sources (`sources.toml`; `--sources <file>` reads another list). A listed source's recipe that a third party may
 not have is left out, and it says why. For each app: its base, what it needs (`pull`, `publisher`, `yours`, or
 `checkout` for one that is not published), each input's sha256, URLs, size and `where`, its level
-([status.md](status.md#levels)) and the command. `.github/workflows/catalogue.yml` writes it into `out/site/catalogue/`
+([status.md](status.md#levels)) and the command; what a person reads about it (`recipes/<app>/listing.toml`, beside
+the recipe, which a builder ignores; `listings/<app>.toml` for an app that runs with no recipe yet), and the parts of
+an official image with their licences and sources (`parts.toml`): [spec/catalogue.md](spec/catalogue.md). `.github/workflows/catalogue.yml` writes it into `out/site/catalogue/`
 when the recipes change on `main` and when a release is published, and keeps it as the run's artifact `site`, which
 the site's deployment uploads to `https://pisco.rccpr.tech/catalogue/`. The catalogue of `pisco` 0.2.0, on GitHub
 Pages, is left as it was for 0.2.x's kits ([spec/catalogue.md](spec/catalogue.md#where)). Without a checkout,

@@ -7,11 +7,12 @@
 //   2. tools/parts.mjs annotate on an image of its own making: the manifest gets the annotations, index.json names it
 //   3. the catalogue tools/catalogue.mjs writes (the official recipes; no listed source is fetched) is what
 //      docs/spec/catalogue.schema.json says, and pisco search (with no checkout) reads it
+//   4. a listing (recipes/<app>/listing.toml) is read strictly: a wrong one is refused, saying why
 // Environment: PISCO (a built pisco; tools/publish.sh --list builds one otherwise), PISCO_RELEASED (another pisco
 // whose search is tried too: a release's, bin/pisco of its kit).
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto'; import { execFileSync } from 'node:child_process';
 import { root, readParts, appProblems, partProblems, annotate, spdxOk, licenceOf } from '../tools/parts.mjs';
-import { parseToml } from '../tools/toml.mjs';
+import { parseToml } from '../tools/toml.mjs'; import { readListing } from '../tools/listing.mjs';
 const errors = []; const fail = (m) => errors.push(m);
 const all = readParts(); const { parts, apps } = all;
 
@@ -145,6 +146,22 @@ let catalogueApps = 0;
     }
   } catch (e) { fail(`tools/catalogue.mjs: ${e.stderr?.toString().trim() || e.message}`); }
   finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+// ---- 4. a listing read strictly: each change made to recipes/tag/listing.toml must be refused, saying the word
+{
+  const tag = fs.readFileSync(path.join(root, 'recipes/tag/listing.toml'), 'utf8'), inputs = [{ id: 'installer', how: 'publisher', file: 'Tag_setup.exe' }];
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-listing-'));
+  for (const [change, want] of [[(t) => t.replace(/^blurb = .*$/m, ''), 'no blurb'], [(t) => t.replace(/^type = .*$/m, 'type = "demo"'), 'type demo'],
+    [(t) => t.replace(/^devices = .*$/m, 'devices = ["joystick"]'), 'joystick'], [(t) => t.replace(/^saves =/m, 'save ='), 'save is not a key'],
+    [(t) => t.replace('[get.installer]', '[get.setup]'), 'no [get.installer]'], [(t) => t.replace(/^year = .*$/m, 'year = "2008"'), 'year: not an integer'],
+    [(t) => t.replace(/^date = .*$/m, 'date = "4 Dec"'), 'date'], [(t) => t.replace(/^schema = 1$/m, 'schema = 2'), 'schema 2']]) {
+    fs.writeFileSync(path.join(tmp, 'listing.toml'), change(tag));
+    const { errors: e } = readListing(path.join(tmp, 'listing.toml'), inputs);
+    if (!e.some((x) => x.includes(want))) fail(`a wrong listing (${want}) is not refused as it should be: ${e.join('; ') || 'accepted'}`);
+  }
+  if (readListing(path.join(root, 'recipes/tag/listing.toml'), inputs).errors.length) fail('recipes/tag/listing.toml is refused');
+  fs.rmSync(tmp, { recursive: true, force: true });
 }
 
 for (const e of errors) console.error(e);

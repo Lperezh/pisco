@@ -41,6 +41,7 @@ same "layer roles" "$(marked docs/spec/image.md roles)" "$(grep -ohE '\(ROLE, "[
 same "drive.json fields" "$(marked docs/spec/image.md drive)" "$(node --input-type=module -e 'import { Drive, driveIndex } from "./web/image.mjs"; console.log(Object.keys(driveIndex(new Drive([]), () => "")).join("\n"))')"
 # the catalogue (docs/spec/catalogue.md): its fields are the schema's; what tools/catalogue.mjs writes, and parts.toml
 same "catalogue fields" "$(marked docs/spec/catalogue.md catalogue-app)" "$(node -e 'console.log(Object.keys(JSON.parse(require("fs").readFileSync("docs/spec/catalogue.schema.json")).$defs.app.properties).join("\n"))')"
+same "listing keys" "$(marked docs/spec/catalogue.md listing-keys | tr -d '[]' | sed 's/\..*//')" "$(node --input-type=module -e 'import { LISTING_KEYS } from "./tools/listing.mjs"; console.log(LISTING_KEYS.join("\n"))')"
 PISCO=$P node tests/catalogue.mjs > $T/catalogue.txt 2>&1 || { cat $T/catalogue.txt; fail=1; }
 # sessions (docs/spec/sessions.md): the keys and steps are web/session.mjs's, every session of a recipe is read, and a
 # session with an unknown step, a key that does not go with its step, or no schema is refused

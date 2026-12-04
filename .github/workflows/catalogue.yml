@@ -9,7 +9,7 @@ name: catalogue
 on:
   push:
     branches: [main]
-    paths: ['recipes/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/parts.mjs', 'tools/toml.mjs', '.github/workflows/catalogue.yml']
+    paths: ['recipes/**', 'listings/**', 'sources.toml', 'parts.toml', 'docs/status.md', 'packaging/registry.toml', 'tools/catalogue.mjs', 'tools/parts.mjs', 'tools/listing.mjs', 'tools/toml.mjs', '.github/workflows/catalogue.yml']
   release:
     types: [published]
   workflow_dispatch:
@@ -22,6 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }   # the history: the day each level last changed (tools/listing.mjs)
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - run: node tools/catalogue.mjs --out out/site/catalogue
