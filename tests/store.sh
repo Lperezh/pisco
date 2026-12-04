@@ -16,6 +16,12 @@
 #      url gives other bytes is refused and nothing of it kept. Without a terminal and without --yes nothing is
 #      fetched; a list of urls whose first is dead falls to the second; a server that says another size than the
 #      recipe's is refused before the body (no GET); a dead link says so and prints the input's where
+#  5b. PISCO on this computer (pisco serve, docs/spec/local.md): its version answered, and the store's origin's Private
+#      Network Access preflight; refused without the token, from another origin, and for another host name. hello32
+#      installed through the API, its events read to the end (JSON, the steps by name, done); the space it takes.
+#      Another app, whose input comes slowly, cancelled midway: nothing of it is left, and installing it again works.
+#      Stopped by Ctrl-C instead, what it left is removed by the next install. Then `pisco open` twice takes PISCO's one port both times, and with Chrome a file saved in the page of the first
+#      run is found by the page of the second (tests/open-saves.mjs)
 #   6. a registry (tests/registry.mjs, with bearer tokens as ghcr.io's): hello32, made only from this repository's
 #      sources, pushed (not without credentials; a second push sends no blob), removed, pulled by tag and by digest
 #      into the store, and run. An app made from the user's files is refused: its layers are local-only
@@ -48,6 +54,7 @@ root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 P=$root/target/release/pisco; T=$root/out/store-test; fail=0
 rm -rf $T; mkdir -p $T/elsewhere
 export PISCO_HOME=$T/home
+export PISCO_PORT=$((20000 + RANDOM % 20000))   # PISCO's one port on this computer (7472) is a port of the test's own here
 cargo build -q --release -p pisco -p pisco-lifter || { echo "cargo build failed"; exit 1; }
 [ -f fixtures/hello/target/i686-pc-windows-msvc/release/hello.exe ] || { echo "skipped: hello's 32-bit build is not there (tests/run.sh build)"; exit 0; }
 bad() { echo "FAIL: $*"; fail=1; }
@@ -149,8 +156,70 @@ grep -q "^HEAD /gone/hello.exe" $T/web.log && grep -q "^GET /hello.exe" $T/web.l
 $P remove listed > /dev/null; rm -rf $PISCO_HOME/inputs
 $P install @someone/fetched --yes > $T/fetch.log 2>&1 || { tail -3 $T/fetch.log; bad "an input with a url was not fetched"; }
 [ -f $PISCO_HOME/inputs/sha256/$sha ] || bad "the fetched input is not kept by its sha256"
-kill $web 2>/dev/null
 $P remove fetched > /dev/null
+
+# 5b. PISCO on this computer (docs/spec/local.md): pisco serve, on a port of the test's own (PISCO_PORT)
+mkdir -p $repo/recipes/slow; third slow | sed "s|^file = .*|&\nurl = \"$W/slow/hello.exe\"|" > $repo/recipes/slow/recipe.toml
+git -C $repo add -A && git -C $repo -c user.name=t -c user.email=t@t commit -qm slow
+S=http://127.0.0.1:$PISCO_PORT
+$P serve > $T/serve.log 2>&1 & srv=$!
+for _ in $(seq 50); do curl -sf $S/v1/version > $T/version.json && break; sleep 0.1; done
+grep -q '"api":1' $T/version.json || bad "pisco serve: GET /v1/version: $(cat $T/version.json $T/serve.log)"
+tok=$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1])).token' $PISCO_HOME/serve.json)
+api() { curl -s -H "Authorization: Bearer $tok" "$@"; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST $S/v1/install -d '{"app":"hello32"}')" = 401 ] || bad "pisco serve: an install without the token was taken"
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: pisco.example' $S/v1/apps)" = 421 ] || bad "pisco serve: answered another host name (DNS rebinding)"
+[ "$(api -o /dev/null -w '%{http_code}' -H 'Origin: https://pisco.example' -X POST $S/v1/install -d '{"app":"hello32"}')" = 403 ] || bad "pisco serve: took an install from another origin"
+curl -s -i -X OPTIONS -H 'Origin: https://pisco.rccpr.tech' -H 'Access-Control-Request-Private-Network: true' $S/v1/version | grep -qi '^access-control-allow-private-network: true' || bad "pisco serve: no Private Network Access answer to the store's origin"
+# an install, its events read to the end: every line JSON, the steps by name, done
+api -N -X POST $S/v1/install -d '{"app":"hello32"}' > $T/api.ndjson
+node -e 'const ls = require("fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map((l) => JSON.parse(l)), steps = new Set(ls.filter((e) => e.event === "step").map((e) => e.step));
+for (const s of ["check", "unpack", "read", "compile", "system", "pack"]) if (!steps.has(s)) throw new Error(`no step ${s}`);
+if (!ls.some((e) => e.event === "step-done" && typeof e.seconds === "number")) throw new Error("no step-done with its seconds");
+if (!ls.some((e) => e.event === "done" && e.app === "hello32")) throw new Error("no done"); if (ls.at(-1).state !== "done") throw new Error(`ends ${JSON.stringify(ls.at(-1))}`)' $T/api.ndjson || bad "pisco serve: the install's events: $(tail -3 $T/api.ndjson)"
+api $S/v1/apps | grep -q '"name":"hello32"' || bad "pisco serve: GET /v1/apps has no hello32"
+api $S/v1/space | grep -q '"apps":[1-9]' || bad "pisco serve: GET /v1/space: $(api $S/v1/space)"
+# another, stopped midway (its input comes 256 bytes a tenth of a second), then installed again
+rm -rf $PISCO_HOME/inputs
+id=$(api -X POST "$S/v1/install?stream=0" -d '{"app":"@someone/slow","fetch":true}' | node -pe 'JSON.parse(require("fs").readFileSync(0)).id')
+api -N $S/v1/jobs/$id/events > $T/slow.ndjson & ev=$!
+for _ in $(seq 100); do grep -q '"bytes":[1-9]' $T/slow.ndjson && break; sleep 0.1; done
+grep -q '"bytes":[1-9]' $T/slow.ndjson || bad "pisco serve: the slow download's bytes were not said: $(tail -2 $T/slow.ndjson)"
+api -X POST $S/v1/jobs/$id/cancel | grep -q '"safe"' || bad "pisco serve: cancel does not say that stopping is safe"
+wait $ev
+tail -1 $T/slow.ndjson | grep -q '"state":"cancelled"' || bad "pisco serve: cancelled, but the job ended: $(tail -1 $T/slow.ndjson)"
+[ -e $PISCO_HOME/apps/slow ] && bad "pisco serve: a cancelled install left the app"
+[ -z "$(ls -A $PISCO_HOME/inputs/sha256 $PISCO_HOME/tmp 2>/dev/null | grep -v ':$' | grep .)" ] || bad "pisco serve: a cancelled install left: $(ls -A $PISCO_HOME/inputs/sha256 $PISCO_HOME/tmp)"
+api -N -X POST $S/v1/install -d '{"app":"@someone/slow","fetch":true}' > $T/slow2.ndjson
+tail -1 $T/slow2.ndjson | grep -q '"state":"done"' || bad "pisco serve: installing again after a cancel: $(tail -3 $T/slow2.ndjson)"
+$P run slow > $T/run-slow.txt 2>&1; grep -q PASS $T/run-slow.txt || bad "the app installed through pisco serve does not run"
+api -X DELETE $S/v1/apps/slow | grep -q '"removed"' || bad "pisco serve: DELETE /v1/apps/slow"
+kill $srv 2>/dev/null; wait $srv 2>/dev/null
+# Ctrl-C on pisco install (a TERM here: a script's background job does not take SIGINT): what it left is removed by
+# the next install
+rm -rf $PISCO_HOME/inputs
+$P install @someone/slow --yes --json > $T/ctrlc.ndjson 2>&1 & ci=$!
+for _ in $(seq 100); do grep -q '"bytes":[1-9]' $T/ctrlc.ndjson && break; sleep 0.1; done
+pkill -P $ci 2> /dev/null; kill $ci 2> /dev/null; wait $ci 2> /dev/null
+ls -A $PISCO_HOME/inputs/sha256 | grep -q '^\.fetch' || bad "Ctrl-C on pisco install left nothing to remove (the test did not stop it midway?): $(tail -2 $T/ctrlc.ndjson)"
+$P install hello32 > /dev/null 2>&1 || bad "pisco install after a Ctrl-C"
+[ -z "$(ls -A $PISCO_HOME/inputs/sha256 $PISCO_HOME/tmp 2>/dev/null | grep -v ':$' | grep .)" ] || bad "what a Ctrl-C left was not removed by the next install: $(ls -A $PISCO_HOME/inputs/sha256 $PISCO_HOME/tmp)"
+kill $web 2>/dev/null
+# pisco open takes PISCO's one port every time (the page keeps saves by origin, port included): with Chrome, a file
+# saved in the page of the first run is found by the page of the second
+chrome=$(command -v ${CHROME:-google-chrome} || true); rm -rf $T/chrome
+for n in 1 2; do
+  (cd $T/elsewhere && exec $P open hello32 --no-browser > $T/open$n.txt 2>&1) & o=$!
+  for _ in $(seq 50); do grep -q "^hello32: http" $T/open$n.txt 2> /dev/null && break; sleep 0.1; done
+  grep -q "^hello32: http://127.0.0.1:$PISCO_PORT/" $T/open$n.txt || bad "pisco open did not take PISCO's port: $(cat $T/open$n.txt)"
+  url=$(sed -n 's/^hello32: \(http:[^ ]*\)$/\1/p' $T/open$n.txt)
+  if [ -n "$chrome" ]; then
+    m=$([ $n = 1 ] && echo write || echo read)
+    CHROME=$chrome node tests/open-saves.mjs "$url" $T/chrome hello32 $m > $T/saves$n.txt 2>&1 || bad "pisco open, run $n ($m): $(cat $T/saves$n.txt)"
+  fi
+  pkill -P $o 2> /dev/null; kill $o 2> /dev/null; wait $o 2> /dev/null
+done
+[ -n "$chrome" ] || echo "pisco open: no Chrome here: the saved file across two runs is not checked (only the port)"
 
 # 6. a registry
 node tests/registry.mjs $T $T/rport & reg=$!
@@ -291,5 +360,5 @@ grep -q "@listed: recipes/scripted: an input is built_by" $K/cat.log || bad "the
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 [ $fail = 0 ] && rm -rf $K
 
-[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it; the catalogue, and pisco search from it"
+[ $fail = 0 ] && echo "the store: installed by name, run from another folder, a base's layer shared by two apps, removed without what the other uses; a third party's recipe by URL, @ns and owner/repo, and what it may not do refused; inputs kept, and fetched from a url; installed, followed, cancelled and installed again through pisco serve, and pisco open on one port; pushed to a registry and pulled back, and the user's files never; a network only to an app that asks; a kit, installed as a release, builds and runs hello32 with no checkout, fetching wasi-sdk by its sha256 and refusing it with a byte changed; the official image pulled with no checkout and no toolchain; a listed source by @ns, the user's own over it; the catalogue, and pisco search from it"
 exit $fail

@@ -171,7 +171,9 @@ pisco list; pisco remove hello32
 (the hellos, fastfetch, cowsay) is all there, and an app that draws (Doom, Narbacular Drop, Tag) runs unseen, its
 frames going to a null GPU. That is what the tests and scripted sessions use, and `pisco run` says so when such an
 app is started from a terminal. `pisco open <app> [--port <n>] [--browser <name> | --no-browser] [-- arguments]` is for a person: it
-serves the installed app and the page (`web/browser`) on this machine with `tools/serve.mjs`, prints the address,
+serves the installed app and the page (`web/browser`) on this machine with `tools/serve.mjs` at
+`http://127.0.0.1:7472/`, always that port (the page keeps an app's saves by its origin, port included: a port of its
+own each run, as before, lost them), prints the address,
 and opens it in Chrome when Chrome is there, otherwise in the system's default browser (`--browser <name>`
 names another: a program, or on macOS an application; `--browser default` is the system's; `--no-browser` only
 prints). Chrome first, because the page is tested in it and a default browser may have no WebGPU (Safari before
@@ -186,6 +188,31 @@ toolchain, which `pisco` fetches the first time ([below](#the-toolchain)), and t
 keeps is in `~/.pisco` ([the store](#the-store)): removing that folder removes it all, the user's saves included.
 A new release is installed beside the old one (`kit/<version>`). Apps installed by the old one stay. Installing one
 again takes the new version's image, because an image and its host change together.
+
+### PISCO on this computer, for a page
+
+`pisco serve` is the same store for a page: an HTTP server on `http://127.0.0.1:7472/`, with an API under `/v1/`
+(the installed apps with the catalogue's fields and their sizes, the space PISCO takes and by what, the catalogue,
+installs by name or by a dropped file, their events as a stream, cancelling one, removing an app). What it answers,
+to whom, and the token a change needs are the specification's: [spec/local.md](spec/local.md). The store's
+library and build pages are written against it (`docs/design/store.md`).
+
+`pisco install --json` and `pisco build --json` print what the server streams: one JSON object a line, for each
+step as a person would name it (getting the compiler, downloading with its bytes, checking, unpacking, reading its
+code, compiling piece n of m, adding the system it expects, putting it together), with the seconds each took
+([spec/local.md](spec/local.md#events)).
+
+```sh
+pisco serve &                                                     # until Ctrl-C
+tok=$(node -pe 'require(process.env.HOME + "/.pisco/serve.json").token')
+curl -sN -H "Authorization: Bearer $tok" http://127.0.0.1:7472/v1/install -d '{"app":"narbacular-drop","fetch":true}'
+```
+
+Stopping an install (`POST /v1/jobs/<id>/cancel`, or Ctrl-C on `pisco install`) is safe: everything a build makes is
+written under a name of its own and renamed into place when whole, so what was finished (a download checked by its
+sha256, the compiler, compiled pieces) is kept and the app stays as it was. What it left half made is removed: by
+the server at once, and after a Ctrl-C by the next `pisco install` or `pisco build` (each of its leftovers names the
+process that made it, and one whose process is no longer running is removed).
 
 ### The catalogue
 

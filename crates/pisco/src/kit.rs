@@ -178,6 +178,8 @@ pub fn host(root: &Path, config: &serde_json::Value, script: &str) -> R<(Command
 /// packaging/registry.toml (the kit carries it): where the official images are (PISCO_REGISTRY says another place)
 /// and the official source, read at the tag of this pisco's release outside a checkout (PISCO_OFFICIAL_SOURCE)
 pub struct Official { pub images: String, pub source: String, pub tag: String, pub catalogue: String,
+    /// the store's origin on the web, which may ask PISCO on this computer whether it is there (docs/spec/local.md)
+    pub store: Option<String>,
     /// official apps made only from this repository's sources that are not published, and why
     pub unpublished: std::collections::BTreeMap<String, String> }
 pub fn official(root: &Path) -> R<Official> {
@@ -188,5 +190,6 @@ pub fn official(root: &Path) -> R<Official> {
     Ok(Official { images: env("PISCO_REGISTRY").map(Ok).unwrap_or_else(|| s("images"))?.trim_end_matches('/').to_string(),
         source: env("PISCO_OFFICIAL_SOURCE").map(Ok).unwrap_or_else(|| s("source"))?, tag: format!("v{VERSION}"),
         catalogue: env("PISCO_CATALOGUE").map(Ok).unwrap_or_else(|| s("catalogue"))?,
+        store: env("PISCO_STORE").or_else(|| s("store").ok()),
         unpublished: t.get("unpublished").and_then(|v| v.as_table()).into_iter().flatten().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect() })
 }

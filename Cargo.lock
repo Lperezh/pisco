@@ -139,6 +139,7 @@ dependencies = [
 name = "pisco"
 version = "0.2.0"
 dependencies = [
+ "libc",
  "miniz_oxide",
  "serde_json",
  "sha2",

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // pisco: builds, runs and inspects app images (docs/images.md).
-//   pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]
+//   pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]
 //   pisco recipe <recipe dir> [--json | --keys]: the recipe as pisco reads it (JSON, for tools/recipe-gen.py), or the keys schema 1 knows
-//   pisco install <name | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes]: built into the store
+//   pisco install <name | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]: built into the store
 //     ($PISCO_HOME, ~/.pisco), or for an official app made only from this repository's sources, pulled (always
 //     without a checkout; with --pull in one). A name: tag (official), owner/repo/tag (GitHub), @ns/tag, <git url>#tag
 //     (docs/spec/distribution.md). An input with a url is fetched once the user says so (--yes says it)
@@ -12,6 +12,8 @@
 //   pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]
 //   pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]: the app in a browser's page (WebGPU, sound,
 //     keyboard and mouse): serves it on this machine (tools/serve.mjs) and opens the page. `pisco run` is Node: no screen
+//   pisco serve: PISCO on this computer for a page, http://127.0.0.1:7472/ with its API (/v1/: docs/spec/local.md)
+//   --json (build, install): the steps as events a page can follow, one JSON object a line (crates/pisco/src/events.rs)
 //   pisco census <image | title.exe> [--recipe <recipe dir> | --from base/windows-x86:1 --libraries a,b] [--dll-dir <system32>] [--all]
 //   pisco inspect <image> [--files]
 //   pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]: the runtime files an app of that base links
@@ -21,11 +23,13 @@
 // SW_ROOT, or a kit's ($PISCO_HOME/kit/<version>: crates/pisco/src/kit.rs).
 mod build;
 mod census;
+mod events;
 mod installers;
 mod kit;
 mod oci;
 mod recipe;
 mod registry;
+mod serve;
 mod sources;
 mod store;
 mod toolchain;
@@ -36,7 +40,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn usage() -> ! {
-    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>]");
+    eprintln!("usage:\n  pisco --version\n  pisco build <recipe dir> [--input <id>=<path>]... [--yes] [--json] [--source <path>] [--out <image dir>] [--cache <dir>] [--compare <installed folder>]\n  pisco recipe <recipe dir> [--json | --keys]\n  pisco base <base> [--check]\n  pisco install <app | owner/repo/app | @ns/app | <git url>#app | recipe dir> [--rev <commit>] [--input <id>=<path>]... [--pull] [--yes] [--json]\n  pisco push <image | name> <registry>/<repository>:<tag>\n  pisco pull <registry>/<repository>[:<tag> | @sha256:<digest>] [--as <name>]\n  pisco list\n  pisco remove <name>\n  pisco search [words]\n  pisco source add <@ns> <git url> | remove <@ns> | list\n  pisco run <image | name> [--session <session.json>] [--saves <dir>] [--chrome] [-- app arguments]\n  pisco open <image | name> [--port <n>] [--browser <name> | --no-browser] [-- app arguments]\n  pisco serve\n  pisco census <image | title.exe> [--recipe <recipe dir> | --from <base> --libraries a,b] [--all]\n  pisco inspect <image> [--files]\n  pisco sources <base | recipe dir> [--libraries a,b | --all-libraries]\n  pisco toolchain [fetch <tool>...]\n  pisco kit <folder> [--bin <folder>] [--host <file>]");
     std::process::exit(2);
 }
 struct Args { pos: Vec<String>, opts: Vec<(String, Option<String>)>, rest: Vec<String> }
@@ -62,6 +66,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else { usage() };
     let root = kit::root();
+    // --json: the events of a build a page can follow, one a line on stdout (crates/pisco/src/events.rs)
+    if matches!(cmd.as_str(), "build" | "install") && args.iter().take_while(|a| *a != "--").any(|a| a == "--json") {
+        events::set_json(true);
+        events::emit(json!({ "event": "start", "command": cmd, "what": args.iter().skip(1).find(|a| !a.starts_with("--")), "pisco": kit::VERSION }));
+    }
+    // what a build that was stopped (Ctrl-C) left half made is removed first (crates/pisco/src/serve.rs sweep_dead)
+    if matches!(cmd.as_str(), "build" | "install") { serve::sweep_dead(&root); }
     let r = match cmd.as_str() {
         "--version" | "-V" | "version" => { version(&root); Ok(()) }
         "toolchain" => toolchain::cmd(&root, &args[1..]),
@@ -88,6 +99,7 @@ fn main() {
         "remove" => { let a = parse(&args[1..], &[]); let Some(n) = a.pos.first() else { usage() }; store::remove(n).map(|_| println!("{n}: removed")) }
         "run" => run(&root, &parse(&args[1..], &["session", "saves"])),
         "open" => open(&root, &parse(&args[1..], &["port", "browser"])),
+        "serve" => serve::serve(&root, parse(&args[1..], &[]).flag("list")),
         "recipe" => recipe_cmd(&parse(&args[1..], &[])),
         "base" => base_cmd(&root, &parse(&args[1..], &[])),
         "census" => census(&root, &parse(&args[1..], &["from", "libraries", "recipe", "dll-dir"])),
@@ -96,7 +108,10 @@ fn main() {
         "-h" | "--help" | "help" => usage(),
         _ => { eprintln!("pisco: unknown command {cmd}"); usage() }
     };
-    if let Err(e) = r { eprintln!("pisco: {e}"); std::process::exit(1); }
+    if let Err(e) = r {
+        if events::json() { events::emit(json!({ "event": "error", "message": e })); }
+        eprintln!("pisco: {e}"); std::process::exit(1);
+    }
 }
 
 /// `pisco --version`: its version, the host interface its images are built for, and where its files are
@@ -142,11 +157,17 @@ fn open(root: &Path, a: &Args) -> R<()> {
     let image = store::resolve_image(what)?;
     let img = oci::open(&image)?;
     let image = image.canonicalize().map_err(|e| format!("{}: {e}", image.display()))?;
-    // --port, or one the system gives
+    // PISCO's one port on this computer (serve::PORT, 7472): the page keeps what an app saves by its origin, port
+    // included, so another port would not find the saves of the last run. --port says another
     let port: u16 = match a.get("port") {
         Some(p) => p.to_string_lossy().parse().map_err(|_| format!("--port {}: a port number", p.display()))?,
-        None => std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| format!("no free port: {e}"))?,
+        None => serve::port(),
     };
+    // (a server just stopped may hold it a moment longer)
+    let free = || std::net::TcpListener::bind(("127.0.0.1", port));
+    if let Err(e) = (0..20).find_map(|_| match free() { Ok(_) => Some(Ok(())), Err(_) => { std::thread::sleep(std::time::Duration::from_millis(100)); None } }).unwrap_or_else(|| free().map(|_| ())) {
+        return Err(format!("127.0.0.1:{port}: {e}: another pisco open or pisco serve has it (one at a time: the page keeps an app's saves by this address)"));
+    }
     let (mut server, host) = kit::host(root, &img.config, "tools/serve.mjs")?;
     let mut server = server.arg(port.to_string()).arg(root.join("web")).arg(&image)
         .stdout(std::process::Stdio::null()).spawn().map_err(|e| format!("{host}: {e} (the page is served by Node: docs/images.md#installing-pisco)"))?;
@@ -253,9 +274,10 @@ fn install(root: &Path, a: &Args) -> R<()> {
     let with = a.opts.iter().filter(|(n, _)| n == "with" || n == "input").filter_map(|(_, v)| v.as_ref()?.split_once('=').map(|(k, p)| (k.to_string(), PathBuf::from(p)))).collect();
     let res = build::build(root, &build::Opts { recipe: found.dir.clone(), lock: false, keep_inputs: true, yes: a.flag("yes"), source: a.get("source"), out: Some(staging.clone()), cache: a.get("cache"), compare: None, with });
     if let Err(e) = res { let _ = std::fs::remove_dir_all(&staging); return Err(e); }
+    let source = found.source.clone();
     let app = store::adopt(&staging, &r.name, &[("org.pisco.source", found.source)])?;
-    if r.network { println!("{}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)", r.name); }
-    println!("{}: installed in {} (pisco run {})", r.name, app.display(), r.name);
+    if r.network { tell(&format!("{}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)", r.name)); }
+    installed(&r.name, &app, &source, &format!("{}: installed in {} (pisco run {})", r.name, app.display(), r.name));
     Ok(())
 }
 /// An official image pulled into the store: <images>/<name>:<version>, the one this pisco's release published
@@ -269,9 +291,17 @@ fn install_pull(root: &Path, name: &str) -> R<()> {
     let app = store::adopt(&dir, name, &[("org.pisco.source", format!("oci:{from}@{digest}"))]);
     if app.is_err() { let _ = std::fs::remove_dir_all(&dir); }
     let app = app?;
-    if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { println!("{name}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)"); }
-    println!("{name}: installed in {} from {from} (pisco run {name})", app.display());
+    if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { tell(&format!("{name}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)")); }
+    installed(name, &app, &format!("oci:{from}@{digest}"), &format!("{name}: installed in {} from {from} (pisco run {name})", app.display()));
     Ok(())
+}
+/// A line for a person: on stdout, or with --json a log event
+fn tell(text: &str) { if events::json() { events::emit(json!({ "event": "log", "text": text })); } else { println!("{text}"); } }
+/// The end of an install: its line, or with --json the event "done"
+fn installed(name: &str, app: &Path, source: &str, text: &str) {
+    if !events::json() { println!("{text}"); return; }
+    let digest = oci::open(app).map(|i| i.manifest_digest).unwrap_or_default();
+    events::emit(json!({ "event": "done", "app": name, "dir": app, "source": source, "manifest": format!("sha256:{}", digest.trim_start_matches("sha256:")) }));
 }
 /// `pisco source add <@ns> <git url> | remove <@ns> | list`: the namespaces a name `@ns/app` is looked for in
 fn source_cmd(root: &Path, a: &Args) -> R<()> {

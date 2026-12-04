@@ -191,6 +191,10 @@ pub fn search(root: &Path, words: &[String]) -> R<Vec<(String, String, String, S
 }
 /// The catalogue's apps (packaging/registry.toml's catalogue, or PISCO_CATALOGUE: a URL or a file)
 fn catalogue(root: &Path) -> R<Vec<serde_json::Value>> {
+    Ok(catalogue_index(root)?["apps"].as_array().cloned().unwrap_or_default())
+}
+/// The catalogue's index.json, as it is
+pub fn catalogue_index(root: &Path) -> R<serde_json::Value> {
     let at = crate::kit::official(root)?.catalogue;
     let data = if at.starts_with("https://") || at.starts_with("http://") {
         let o = Command::new("curl").args(["-fsSL", "--proto", "=https,http", "--max-time", "30", &at]).output().map_err(|e| format!("curl: {e}"))?;
@@ -199,5 +203,5 @@ fn catalogue(root: &Path) -> R<Vec<serde_json::Value>> {
     } else { std::fs::read(&at).map_err(|e| format!("{at}: {e}"))? };
     let j: serde_json::Value = serde_json::from_slice(&data).map_err(|e| format!("{at}: {e}"))?;
     if j["schema"] != 1 { return Err(format!("{at}: schema 1 expected")); }
-    Ok(j["apps"].as_array().cloned().unwrap_or_default())
+    Ok(j)
 }

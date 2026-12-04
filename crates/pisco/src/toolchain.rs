@@ -38,7 +38,7 @@ pub fn tool(root: &Path, name: &str) -> R<Tool> {
 pub fn folder() -> PathBuf { store::home().join("toolchain") }
 
 /// A file's sha256, read in pieces (an archive is hundreds of MB)
-fn sha256_file(p: &Path) -> R<String> {
+pub fn sha256_file(p: &Path) -> R<String> {
     use sha2::{Digest, Sha256};
     let mut f = io(std::fs::File::open(p), p)?;
     let mut h = Sha256::new(); let mut buf = vec![0u8; 1 << 20];
@@ -55,8 +55,9 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
     let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
     let file = tmp.join("archive");
     say(&format!("toolchain: {} {} is not on this machine: fetching it from {}", t.name, t.version, a.url));
-    let progress = std::io::IsTerminal::is_terminal(&std::io::stderr());
-    let st = Command::new("curl").args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }, "-o"]).arg(&file).arg(&a.url).status().map_err(|e| format!("curl: {e}"))?;
+    let step = crate::events::step(if t.name == "wasi-sdk" { "compiler" } else { "tool" }, serde_json::json!({ "tool": t.name, "version": t.version, "url": a.url }));
+    let progress = !crate::events::json() && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let st = crate::events::curl_to(&step, Command::new("curl").args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }, "-o"]).arg(&file).arg(&a.url), &file, None).map_err(|e| format!("curl: {e}"))?;
     if !st.success() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: could not fetch {}", t.name, a.url)); }
     let got = sha256_file(&file)?;
     if got != a.sha256 { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: {} gave sha256 {got}, packaging/toolchain.lock says {}: refused, and not kept", t.name, a.url, a.sha256)); }
@@ -66,6 +67,7 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
     io(std::fs::rename(tmp.join(&a.dir), &dst), &dst)?;
     let _ = std::fs::remove_dir_all(&tmp);
     say(&format!("toolchain: {} {} checked and unpacked into {}", t.name, t.version, dst.display()));
+    step.done();
     Ok(dst)
 }
 

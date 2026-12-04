@@ -15,6 +15,10 @@ source = "https://github.com/Yhozen/pisco.git"
 # is no checkout. PISCO_CATALOGUE says another (a URL, or a file).
 catalogue = "https://yhozen.github.io/pisco/catalogue/index.json"
 
+# the store on the web (rung 1): the one origin, besides PISCO's own on this computer, that `pisco serve` answers
+# (GET /v1/version only: is PISCO here, and which version; docs/spec/local.md). PISCO_STORE says another.
+store = "https://pisco.rccpr.tech"
+
 # official recipes whose inputs are all built_by, and that are not published, with why
 [unpublished]
 simple-triangle-desktop = "its folder holds Microsoft's DLLs (the C++ runtime and the GDK's), not made from this repository's sources, and its build needs Microsoft's SDKs (xwin, the GDK's NuGet package) on the runner"

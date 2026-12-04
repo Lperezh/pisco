@@ -4,6 +4,7 @@
 #   1. the keys of a recipe, pisco's hints, the extract kinds, CPU features, DLL choices and quirks: the rows between
 #      the markers of docs/spec/recipe.md, and what `pisco recipe --keys` prints, the same in both directions
 #   2. the config's fields and the layer roles of docs/spec/image.md: the schema's (config.schema.json) and pisco's
+#   2b. the local server's routes, events and steps (docs/spec/local.md) are `pisco serve --list`'s
 #   3. docs/spec/host.md is what tools/gen-host-spec.mjs makes of the sources, and every SW_* variable has a kind
 #   4. every recipe in recipes/ is read (schema 1), in the folder of its name; a recipe with a misspelt key in any of its tables, an unknown
 #      schema, an input pinned twice or a name not in a list is refused
@@ -26,6 +27,9 @@ same "CPU features" "$(marked docs/spec/recipe.md cpu-features words)" "$(of cpu
 same "DLL choices" "$(marked docs/spec/recipe.md dll-choices)" "$(of dll-choice)"
 same "quirks" "$(marked docs/spec/recipe.md quirks)" "$(of quirk)"
 same "base keys" "$(marked docs/spec/base.md base-keys)" "$(of base-key)"
+# PISCO on this computer (docs/spec/local.md): the API's routes, the events and the steps are pisco serve's
+local=$($P serve --list)
+for k in route:routes event:events step:steps; do same "local ${k#*:}" "$(marked docs/spec/local.md ${k#*:})" "$(echo "$local" | awk -v k=${k%%:*} '$1 == k {$1 = ""; print substr($0, 2)}')"; done
 # the image: the config's fields (docs/spec/image.md) are the schema's, and the layer roles are the ones pisco writes
 same "config fields" "$(marked docs/spec/image.md config)" "$(node -e 'console.log(Object.keys(JSON.parse(require("fs").readFileSync("docs/spec/config.schema.json")).properties).join("\n"))')"
 same "layer roles" "$(marked docs/spec/image.md roles)" "$(grep -ohE '\(ROLE, "[a-z]+"\)|own\("[a-z]+"' crates/pisco/src/build.rs | sed -E 's/.*"([a-z]+)".*/\1/')"
