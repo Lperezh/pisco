@@ -13,7 +13,9 @@ function isSinglelineBinding(node: ESTree.Node): boolean {
 /** Comments above a statement belong to it; a comment trailing the previous line does not. */
 function hasLeadingComment(node: ESTree.Node, sourceCode: SourceCode): boolean {
   const previousLine = sourceCode.getTokenBefore(node)?.loc.end.line;
-  return sourceCode.getCommentsBefore(node).some((comment) => comment.loc.start.line !== previousLine);
+  return sourceCode
+    .getCommentsBefore(node)
+    .some((comment) => comment.loc.start.line !== previousLine);
 }
 
 const singlelineBinding: NodeTestObject = {
@@ -50,7 +52,8 @@ const paddingRule = createPaddingLineRule(
     {
       blankLine: "any",
       prev: {
-        selector: ':matches(TSDeclareFunction, ExportNamedDeclaration[declaration.type="TSDeclareFunction"])',
+        selector:
+          ':matches(TSDeclareFunction, ExportNamedDeclaration[declaration.type="TSDeclareFunction"])',
       },
       next: {
         selector:

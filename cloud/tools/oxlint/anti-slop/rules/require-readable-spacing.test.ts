@@ -101,18 +101,22 @@ tester.run("anti-slop/require-readable-spacing", requireReadableSpacingRule, {
 });
 
 // Exercise upstream options that the opinionated public rule does not enable.
-tester.run("vendored padding removal", createPaddingLineRule([{ blankLine: "never", prev: "*", next: "*" }]), {
-  valid: ["foo();\nbar();"],
-  invalid: [
-    {
-      code: "foo();\n\nbar();",
-      output: "foo();\nbar();",
-      errors: [{ messageId: "unexpectedBlankLine" }],
-    },
-    {
-      code: "foo();\n\n// comment\n\nbar();",
-      output: null,
-      errors: [{ messageId: "unexpectedBlankLine" }],
-    },
-  ],
-});
+tester.run(
+  "vendored padding removal",
+  createPaddingLineRule([{ blankLine: "never", prev: "*", next: "*" }]),
+  {
+    valid: ["foo();\nbar();"],
+    invalid: [
+      {
+        code: "foo();\n\nbar();",
+        output: "foo();\nbar();",
+        errors: [{ messageId: "unexpectedBlankLine" }],
+      },
+      {
+        code: "foo();\n\n// comment\n\nbar();",
+        output: null,
+        errors: [{ messageId: "unexpectedBlankLine" }],
+      },
+    ],
+  },
+);

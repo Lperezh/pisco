@@ -6,13 +6,9 @@ import { arrayMethodTarget, isKnownArrayExpression, unwrapArrayExpression } from
 export const noArrayFilterMapRule = defineRule({
   meta: {
     type: "suggestion",
-    docs: {
-      description:
-        "Disallow adjacent array filter/map passes in favor of lazy iterator helpers or a single transformation.",
-    },
+    docs: { description: "Disallow adjacent array filter/map passes in favor of lazy iterator helpers or a single transformation." },
     messages: {
-      arrayFilterMap:
-        "Avoid consecutive array `{{first}}` and `{{second}}` passes. Prefer `.values().{{first}}(...).{{second}}(...).toArray()` where iterator helpers are supported, or a single `flatMap`/mutating reducer. Preserve callback ordering, indexes, and filtering semantics.",
+      arrayFilterMap: "Avoid consecutive array `{{first}}` and `{{second}}` passes. Prefer `.values().{{first}}(...).{{second}}(...).toArray()` where iterator helpers are supported, or a single `flatMap`/mutating reducer. Preserve callback ordering, indexes, and filtering semantics.",
     },
   },
   createOnce(context) {
