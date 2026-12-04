@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // pisco build: a recipe and the user's own installer -> an app image (docs/images.md).
-//   1. the installer, checked by its sha256, is extracted (innoextract) into the cache, once per installer
+//   1. the installer, checked by its sha256, is extracted (crates/pisco/src/installers.rs) into the cache, once per installer
 //   2. the app's images are lifted and the lifted C compiled, once per lift key: the digest of the images' bytes,
 //      the lifter (its version and the hash of its sources), rt/cpu.h and rt/modules.h, the lifter's options,
 //      clang's version and the flags
@@ -19,6 +19,8 @@ use std::time::Instant;
 pub struct Opts { pub recipe: PathBuf, pub source: Option<PathBuf>, pub out: Option<PathBuf>, pub cache: Option<PathBuf>, pub compare: Option<PathBuf>,
     /// --lock: write the recipe's lock (recipe.lock) from this build
     pub lock: bool,
+    /// --files-only: the app's files only, extracted and checked against the lock; nothing is compiled
+    pub files_only: bool,
     /// keep a pinned file input in the store's inputs (pisco install), so that the next install finds it
     pub keep_inputs: bool,
     /// --yes: an input may be fetched from its url without asking
@@ -82,7 +84,8 @@ fn fetch_input(r: &Recipe, i: &recipe::Input, shas: &[String], yes: bool) -> R<P
     let size = i.size.map(|n| format!("{n} bytes ({:.1} MB)", n as f64 / 1e6)).unwrap_or("its size is not said".into());
     let wh = i.where_.as_ref().map(|w| format!("\npisco:   where: {w}")).unwrap_or_default();
     let urls = i.urls.iter().enumerate().map(|(n, u)| format!("\npisco:   {} {u}", if n == 0 { "from" } else { "  or" })).collect::<String>();
-    eprintln!("pisco: {}: input {} ({}) is not on this machine: its recipe says where it can be fetched, {size}{urls}{wh}", r.name, i.id, i.file);
+    let text = format!("{}: input {} ({}) is not on this machine: its recipe says where it can be fetched, {size}{urls}{wh}", r.name, i.id, i.file);
+    if crate::events::json() { say(&text.replace("\npisco: ", "\n")); } else { eprintln!("pisco: {text}"); }
     if !yes {
         use std::io::IsTerminal;
         if !std::io::stdin().is_terminal() { return Err(format!("{}: input {} is fetched only when you say so, and there is no terminal to ask on: run again with --yes, or give the file (--input {}=<path>)", r.name, i.id, i.id)); }
@@ -107,13 +110,15 @@ fn fetch_input(r: &Recipe, i: &recipe::Input, shas: &[String], yes: bool) -> R<P
             if status == 200 { if let Some(n) = len.filter(|n| *n != want) { why.push(format!("{url}: the server says {n} bytes, the recipe {want}: not downloaded")); continue; } }
         }
         say(&format!("input: {} fetched from {url}", i.id));
-        let progress = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let step = crate::events::step("fetch", json!({ "from": "publisher", "input": i.id, "url": url, "host": url.split("://").nth(1).and_then(|h| h.split('/').next()).unwrap_or(""), "total": i.size }));
+        let progress = !crate::events::json() && std::io::IsTerminal::is_terminal(&std::io::stderr());
         let mut c = Command::new("curl");
         c.args(["-fL", "--proto", "=https,http", if progress { "--progress-bar" } else { "-sS" }]);
         if let Some(n) = i.size { c.args(["--max-filesize", &n.to_string()]); }
-        let st = c.arg("-o").arg(&tmp).arg(url).status().map_err(|e| format!("curl: {e}"))?;
+        let st = crate::events::curl_to(&step, c.arg("-o").arg(&tmp).arg(url), &tmp, i.size).map_err(|e| format!("curl: {e}"))?;
         if !st.success() { why.push(format!("{url}: could not be fetched (curl: {})", st.code().unwrap_or(-1))); continue; }
-        let sha = oci::sha256(&io(std::fs::read(&tmp), &tmp)?);
+        step.done();
+        let sha = crate::toolchain::sha256_file(&tmp)?;
         if !shas.contains(&sha) { let _ = std::fs::remove_file(&tmp); why.push(format!("{url} gave sha256 {sha}, the recipe wants {}: not kept", shas.join(" or "))); continue; }
         let dst = dir.join(&sha); io(std::fs::rename(&tmp, &dst), &dst)?;
         return Ok(dst);
@@ -135,7 +140,7 @@ fn keep_input(src: &Path, sha: &str) -> R<()> {
 fn modes(r: &Recipe) -> bool { matches!(r.platform.as_str(), "linux-x64" | "microvm-x64" | "ps5") }
 fn bound<'a>(with: &'a [(String, PathBuf)], id: &str) -> Option<&'a PathBuf> { with.iter().find(|(n, _)| n.eq_ignore_ascii_case(id)).map(|x| &x.1) }
 
-pub fn say(s: &str) { eprintln!("pisco: {s}"); }
+pub fn say(s: &str) { if crate::events::json() { crate::events::emit(json!({ "event": "log", "text": s })); } else { eprintln!("pisco: {s}"); } }
 fn io<T>(r: std::io::Result<T>, what: &Path) -> R<T> { r.map_err(|e| format!("{}: {e}", what.display())) }
 const TARGET: &[&str] = &["--target=wasm32-wasip1-threads", "-matomics", "-mbulk-memory", "-msimd128", "-mnontrapping-fptoint", "-msign-ext"];
 
@@ -152,7 +157,12 @@ pub fn tools(root: &Path) -> R<Tools> {
 pub fn home() -> PathBuf { PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into())) }
 
 // ---- running compiles in parallel ----
-fn run_all(jobs: Vec<(String, Command)>) -> R<()> {
+/// With a step, each finished job is a piece of it (events: progress, done of of); `already` pieces of it needed no
+/// job (they were in the cache)
+fn run_all(jobs: Vec<(String, Command)>, step: Option<(&crate::events::Step, usize)>) -> R<()> {
+    let (already, of) = (step.map(|s| s.1).unwrap_or(0), step.map(|s| s.1).unwrap_or(0) + jobs.len());
+    let finished = std::sync::atomic::AtomicUsize::new(already);
+    if let Some((s, _)) = step { if of > 0 { s.progress_parts(already, of); } }
     let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
     let n = std::env::var("JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or(n).max(1);
     let queue = std::sync::Mutex::new(jobs.into_iter().collect::<Vec<_>>());
@@ -167,6 +177,8 @@ fn run_all(jobs: Vec<(String, Command)>) -> R<()> {
                     Ok(o) => errors.lock().unwrap().push(format!("{what}: {}", String::from_utf8_lossy(&o.stderr).lines().take(8).collect::<Vec<_>>().join("\n  "))),
                     Err(e) => errors.lock().unwrap().push(format!("{what}: {e}")),
                 }
+                let k = finished.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                if let Some((s, _)) = step { s.progress_parts(k, of); }
             });
         }
     });
@@ -182,9 +194,6 @@ fn tmp_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(
 
 // ---- 1. the source ----
 pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String> }
-/// The extractors: packaging/toolchain.lock's, the system's, or INNOEXTRACT and CABEXTRACT (crates/pisco/src/toolchain.rs)
-fn innoextract(root: &Path) -> R<PathBuf> { crate::toolchain::extractor(root, "innoextract", "INNOEXTRACT", "innoextract/bin/amd64/innoextract") }
-fn cabextract(root: &Path) -> R<PathBuf> { crate::toolchain::extractor(root, "cabextract", "CABEXTRACT", "cabextract/bin/cabextract") }
 fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
 /// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
 fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
@@ -309,7 +318,7 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     }
     Ok((out, key))
 }
-fn extract(root: &Path, r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, PathBuf)]) -> R<Extracted> {
+fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, PathBuf)]) -> R<Extracted> {
     let exe_guest = recipe::drive_path(&r.exe)?;
     let app_guest = match &r.source.app { Some(a) => recipe::drive_path(a)?, None => exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default() };
     // added files go into the extraction (the lifter takes the DLLs it finds beside the exe): its key says which
@@ -317,15 +326,12 @@ fn extract(root: &Path, r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &
     let suffix = if adds.is_empty() { String::new() } else { format!("-add-{}", &oci::sha256(add_key.as_bytes())[..16]) };
     let dir = cache.join("extract").join(format!("{sha}-{}{suffix}", r.source.extract));
     let t = Instant::now();
-    if dir.is_dir() { say(&format!("extract: cached ({})", dir.display())); } else {
+    let step = crate::events::step("unpack", json!({ "kind": r.source.extract }));
+    if dir.is_dir() { say(&format!("extract: cached ({})", dir.display())); step.cached(); } else {
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
         match r.source.extract.as_str() {
-            "innosetup" => {
-                let ie = innoextract(root)?;
-                let o = Command::new(&ie).args(["--extract", "--silent", "--output-dir"]).arg(&tmp).arg(src).output()
-                    .map_err(|e| format!("{}: {e} (INNOEXTRACT says another innoextract)", ie.display()))?;
-                if !o.status.success() { return Err(format!("innoextract failed: {}", String::from_utf8_lossy(&o.stderr))); }
-            }
+            // read inside pisco, as innoextract 1.9 gives it (crates/pisco/src/installers.rs): no outside tool
+            "innosetup" => { crate::installers::innosetup(src, &tmp).map_err(|e| format!("{}: {e}", src.display()))?; }
             "file" => {
                 let name = exe_guest.rsplit('/').next().unwrap();
                 io(std::fs::create_dir_all(tmp.join("app")), &tmp)?;
@@ -354,6 +360,7 @@ fn extract(root: &Path, r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &
         }
         publish(&tmp, &dir)?;
         say(&format!("extract: {} with {} ({:.1} s)", src.display(), r.source.extract, t.elapsed().as_secs_f64()));
+        step.done();
     }
     // innoextract's folders are the installer's constants ({app} -> app): each goes where the recipe says
     let (mut files, mut dirs) = (BTreeMap::new(), Vec::new());
@@ -368,15 +375,14 @@ fn extract(root: &Path, r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &
         dirs.push(join("")); for d in ds { dirs.push(join(&d)); }
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
-    for c in &r.source.cabs { uncab(root, c, &mut files, &mut dirs, &dir)?; }
+    for c in &r.source.cabs { uncab(c, &mut files, &mut dirs, &dir)?; }
     Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect() })
 }
-/// The versions of the extractors this recipe's steps ran (the config's build.tools: provenance, not identity)
-fn tool_versions(root: &Path, r: &Recipe) -> serde_json::Value {
-    let first = |p: R<PathBuf>, arg: &str| -> Option<String> { let o = Command::new(p.ok()?).arg(arg).output().ok()?; Some(String::from_utf8_lossy(if o.stdout.is_empty() { &o.stderr } else { &o.stdout }).lines().next().unwrap_or("").trim().to_string()) };
+/// What read this recipe's installers (the config's build.tools: provenance, not identity): the readers inside pisco
+fn tool_versions(r: &Recipe) -> serde_json::Value {
     let mut m = serde_json::Map::new();
-    if r.source.extract == "innosetup" { if let Some(v) = first(innoextract(root), "--version") { m.insert("innoextract".into(), json!(v)); } }
-    if !r.source.cabs.is_empty() { if let Some(v) = first(cabextract(root), "--version") { m.insert("cabextract".into(), json!(v)); } }
+    if r.source.extract == "innosetup" { m.insert("innosetup".into(), json!(format!("pisco {} (the inno crate {})", crate::kit::VERSION, crate::installers::INNO))); }
+    if !r.source.cabs.is_empty() { m.insert("cab".into(), json!(format!("pisco {} (the cab crate {})", crate::kit::VERSION, crate::installers::CAB))); }
     serde_json::Value::Object(m)
 }
 /// recipe.lock (docs/spec/recipe.md#the-lock): checked when it is there; written with --lock, for a recipe whose
@@ -399,9 +405,9 @@ fn lock(r: &Recipe, tree: &str, files: usize, write: bool) -> R<()> {
     say(&format!("lock: the app's files are the lock's ({want})"));
     Ok(())
 }
-/// [[extract]] cab: files taken out of a cabinet the installer carries (cabextract), once per cabinet and list,
-/// into a folder of their own beside the extraction's
-fn uncab(root: &Path, c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path) -> R<()> {
+/// [[extract]] cab: files taken out of a cabinet the installer carries (read inside pisco: installers::cab), once per
+/// cabinet and list, into a folder of their own beside the extraction's
+fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path) -> R<()> {
     let cab_guest = recipe::drive_path(&c.cab)?;
     let to = recipe::drive_path(&c.to)?;
     let cab = files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&cab_guest)).map(|x| x.1.clone()).ok_or(format!("[[extract]] cab {}: not among the installer's files", c.cab))?;
@@ -409,15 +415,12 @@ fn uncab(root: &Path, c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, di
     let mut name = extracted.as_os_str().to_owned(); name.push(format!("-cab-{}", &key[..16]));
     let dir = PathBuf::from(name);
     if !dir.is_dir() {
+        let step = crate::events::step("unpack", json!({ "kind": "cab" }));
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        let ce = cabextract(root)?;
-        for f in &c.files {
-            let o = Command::new(&ce).args(["-q", "-F", f, "-d"]).arg(&tmp).arg(&cab).output()
-                .map_err(|e| format!("{}: {e}: [[extract]] cab needs cabextract on this machine (the system's package cabextract, or CABEXTRACT=<path>)", ce.display()))?;
-            if !o.status.success() { return Err(format!("cabextract {f} from {}: {}", c.cab, String::from_utf8_lossy(&o.stderr).trim())); }
-        }
+        crate::installers::cab(&cab, &c.files, &tmp).map_err(|e| format!("[[extract]] cab {}: {e}", c.cab))?;
         publish(&tmp, &dir)?;
         say(&format!("extract: {} from {}", c.files.join(" "), c.cab));
+        step.done();
     }
     for f in &c.files {
         let host = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f)).map(|e| e.path())
@@ -526,14 +529,19 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     let key = oci::sha256(key.as_bytes());
     let out = cache.join("lift").join(&key);
     let time = Instant::now();
+    let program = json!({ "program": user.map(String::from).unwrap_or_else(|| exe.file_name().unwrap_or_default().to_string_lossy().into_owned()) });
     if out.join("ok").is_file() {
         say(&format!("lift: cached, lift key {}: not lifted or compiled again", &key[..16]));
+        crate::events::step("read", program.clone()).cached();
+        crate::events::step("compile", program.clone()).cached();
     } else {
+        let read = crate::events::step("read", program.clone());
         let tmp = tmp_name(&out); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
         let o = Command::new(&t.lifter).arg(exe).arg("app.c").args(&args).args(&dll_dirs).args(&loads).current_dir(&tmp).output().map_err(|e| format!("lifter: {e}"))?;
         io(std::fs::write(tmp.join("lifter.log"), [&o.stdout[..], &o.stderr[..]].concat()), &tmp)?;
         if !o.status.success() { return Err(format!("the lifter failed: see {}", tmp.join("lifter.log").display())); }
         let lifted_at = time.elapsed().as_secs_f64();
+        read.done();
         let (bits, _, _, os) = env_of(&tmp)?;
         let mut flags = cflags(t, cache, &r.opt, bits, &os); if pic { flags.push("-fPIC".into()); }
         let mut jobs = Vec::new();
@@ -543,7 +551,9 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
             jobs.push((c, cmd));
         }
         let n = jobs.len();
-        run_all(jobs)?;
+        let compile = crate::events::step("compile", program.clone());
+        run_all(jobs, Some((&compile, 0)))?;
+        compile.done();
         io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
         io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
         publish(&tmp, &out)?;
@@ -557,7 +567,9 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
         if !had.is_empty() || !out.join("cflags").exists() { say("lift: compiled with other flags than these: the lifted C compiled again"); }
         let mut jobs = Vec::new();
         for c in c_files(&out)? { let mut cmd = Command::new(&t.clang); cmd.args(&flags).arg("-ffreestanding").arg("-c").arg(&c).arg("-o").arg(format!("{c}.o")).current_dir(&out); jobs.push((c, cmd)); }
-        run_all(jobs)?;
+        let compile = crate::events::step("compile", program.clone());
+        run_all(jobs, Some((&compile, 0)))?;
+        compile.done();
         io(std::fs::write(out.join("cflags"), flags.join(" ")), &out)?;
     }
     let objects = c_files(&out)?.into_iter().map(|c| out.join(format!("{c}.o"))).collect();
@@ -587,7 +599,7 @@ fn rt_deps(root: &Path) -> R<String> {
     }
     Ok(oci::sha256(h.as_bytes()))
 }
-fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathBuf, String)>, flags: &[String]) -> R<(Vec<PathBuf>, usize)> {
+fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathBuf, String)>, flags: &[String], step: Option<&crate::events::Step>) -> R<(Vec<PathBuf>, usize)> {
     // (what, source, key material) -> cache/<kind>/<key>.o
     io(std::fs::create_dir_all(cache.join(kind)), cache)?;
     let (mut objs, mut jobs) = (Vec::new(), Vec::new());
@@ -604,7 +616,7 @@ fn compile_cached(t: &Tools, cache: &Path, kind: &str, items: Vec<(String, PathB
     }
     let n = jobs.len();
     let mut renames = Vec::new();
-    run_all(jobs.into_iter().map(|(w, c, tmp, o)| { renames.push((tmp, o)); (w, c) }).collect())?;
+    run_all(jobs.into_iter().map(|(w, c, tmp, o)| { renames.push((tmp, o)); (w, c) }).collect(), step.map(|s| (s, objs.len() - n)))?;
     for (tmp, o) in renames { io(std::fs::rename(&tmp, &o), &o)?; }
     Ok((objs, n))
 }
@@ -621,20 +633,21 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     let cache = io(cache.canonicalize(), &cache)?;
     let out = o.out.clone().unwrap_or(crate::kit::images(root).join(&r.name));
     if out.exists() && !oci::is_image(&out) && io(std::fs::read_dir(&out), &out)?.next().is_some() { return Err(format!("{}: not an image, and not empty: not replaced", out.display())); }
-    let t = tools(root)?;
     if base.stability == "experimental" { say(&format!("{} is experimental: what its platform page says may change in any pull request (docs/spec/README.md#stability)", base.reference())); }
     say(&format!("{}: FROM {}{}", r.name, base.reference(), if r.libraries.is_empty() { String::new() } else { format!(", libraries {}", r.libraries.join(" ")) }));
 
     // 1. the source, then its files
     let src = match o.source.clone().or_else(|| bound(&o.with, &r.primary.id).cloned()) { Some(p) => p, None => locate(&r, &r.primary, o.yes)? };
     // a folder input (an app the user built or copied) is known by its tree digest
+    let check = crate::events::step("check", json!({ "input": r.primary.id }));
     let sha = if r.primary.folder {
         if !src.is_dir() { return Err(format!("{}: input {} is a folder", src.display(), r.primary.id)); }
         folder_digest(&src, r.primary.files.as_deref(), modes(&r))?
-    } else { let data = io(std::fs::read(&src), &src)?; oci::sha256(&data) };
+    } else { crate::toolchain::sha256_file(&src)? };
     check_pin(&r.primary.pin, &sha, &format!("{} ({})", src.display(), r.primary.id))?;
+    check.done();
     if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
-    let mut ex = extract(root, &r, &src, &sha, &cache, &o.with)?;
+    let mut ex = extract(&r, &src, &sha, &cache, &o.with)?;
     if let Some(c) = &o.compare { compare(&ex, c)?; }
     // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
     for (place, text) in &r.files {
@@ -654,6 +667,13 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     let (tree, tree_files) = game.digest();
     lock(&r, &tree, tree_files, o.lock)?;
+    if o.files_only {
+        say(&format!("{}: its files, {tree_files}, tree sha256:{tree}{} (--files-only: nothing compiled)", r.name, if r.dir.join("recipe.lock").is_file() { ", the lock's" } else { "" }));
+        if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "tree": format!("sha256:{tree}"), "files": tree_files, "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
+        else { println!("sha256:{tree}"); }
+        return Ok(());
+    }
+    let t = tools(root)?;
     let exe_guest = recipe::drive_path(&r.exe)?;
     let exe = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&exe_guest)).map(|x| x.1.clone()).ok_or(format!("{}: not among the installer's files", r.exe))?;
 
@@ -708,6 +728,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
 
     // 3. the runtime: the base's core and the libraries
     let t3 = Instant::now();
+    let system = crate::events::step("system", json!({ "base": base.reference(), "libraries": r.libraries }));
     let mut sources = base.sources.clone();
     for l in &r.libraries { sources.extend(base.libraries[l].sources.iter().cloned()); }
     sources.sort(); sources.dedup();   // (two libraries may share a file: the decoders of FMOD 3 and FMOD Ex)
@@ -717,7 +738,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, &lifted.os);
     let items = sources.iter().map(|s| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}")) }).collect();
-    let (rt_objs, rt_new) = compile_cached(&t, &cache, "rt", items, &rt_flags)?;
+    let (rt_objs, rt_new) = compile_cached(&t, &cache, "rt", items, &rt_flags, Some(&system))?;
     // the import table and the recipe's CPU (registry values are not built in: they reach the runtime from the config)
     let gen = tmp_name(&cache.join("gen-work")); io(std::fs::create_dir_all(&gen), &gen)?;
     let st = Command::new(root.join("tools/gen-imports.sh")).arg(lifted.bits.to_string()).arg(&lifted.dir).arg(gen.join("imports.gen.c")).args(sources.iter().map(|s| root.join(s))).status().map_err(|e| e.to_string())?;
@@ -746,10 +767,12 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         gen_items.push((f.to_string(), kept, format!("generated {}", oci::sha256(&c))));
     }
     let _ = std::fs::remove_dir_all(&gen);
-    let (gen_objs, _) = compile_cached(&t, &cache, "gen", gen_items, &rt_flags)?;
+    let (gen_objs, _) = compile_cached(&t, &cache, "gen", gen_items, &rt_flags, None)?;
     say(&format!("runtime: {} sources, {rt_new} compiled, {} cached ({:.1} s)", sources.len(), sources.len() - rt_new, t3.elapsed().as_secs_f64()));
+    if rt_new == 0 { system.cached(); } else { system.done(); }
 
     // 4. the modules: a machine's side modules first (what they import, the app's module exports)
+    let pack = crate::events::step("pack", json!({}));
     let wasm_ld = t.clang.parent().unwrap().join("wasm-ld");
     let mut side_wasms: Vec<(String, PathBuf)> = Vec::new(); let mut side_needs: BTreeSet<String> = BTreeSet::new();
     // (a machine's app exports what any lifted program may import: one may be lifted when it first runs)
@@ -871,7 +894,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         "side": if side_map.is_empty() { serde_json::Value::Null } else { json!(side_map) },
         "lifted": if lifted_map.is_empty() { serde_json::Value::Null } else { json!(lifted_map) },
         "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
-        "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(root, &r),
+        "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r),
             "programs": if user_lifts.is_empty() { serde_json::Value::Null } else { json!(user_lifts.iter().map(|(n, l)| (n.clone(), l.key.clone())).collect::<BTreeMap<_, _>>()) } },
     });
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
@@ -891,15 +914,22 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     Ok(man.digest.clone())
     };
     let digest = match &r.shaders {
-        None => write(None)?,
+        None => { let d = write(None)?; pack.done(); d }
         Some(sh) => {
             let first = write(None)?;
+            pack.done();
+            let s = crate::events::step("shaders", json!({}));
             let tree = shaders_layer(root, &r, sh, &out, &first, &ex.app_guest, &cache)?;
-            write(Some(&tree))?
+            s.done();
+            let pack = crate::events::step("pack", json!({}));
+            let d = write(Some(&tree))?;
+            pack.done();
+            d
         }
     };
     say(&format!("image {}: manifest sha256:{} ({:.1} s)", out.display(), digest, start.elapsed().as_secs_f64()));
-    println!("sha256:{digest}");
+    if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
+    else { println!("sha256:{digest}"); }
     Ok(())
 }
 

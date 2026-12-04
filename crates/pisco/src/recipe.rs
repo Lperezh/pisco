@@ -36,7 +36,7 @@ pub struct Source { pub extract: String, pub app: Option<String>, pub map: BTree
 /// C++ runtime DLLs beside an app built with /MD), from the folder named on the command line (`pisco build --input
 /// <id>=<folder>`, or --with) or by the environment variable <ID>, put in a folder of C:
 pub struct Add { pub from: String, pub files: Vec<String>, pub to: String, pub pin: Pin }
-/// [[extract]] cab: files taken out of a cabinet among the installer's files (cabextract), put in a folder of C:
+/// [[extract]] cab: files taken out of a cabinet among the installer's files (read inside pisco), put in a folder of C:
 pub struct Cab { pub cab: String, pub files: Vec<String>, pub to: String }
 pub struct Recipe {
     pub dir: PathBuf, pub name: String, pub from: String, pub platform: String, pub libraries: Vec<String>, pub source: Source,

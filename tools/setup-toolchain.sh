@@ -17,10 +17,10 @@
 #   stella Stella, through Farama's ale-py 0.12.1, in ~/tools/ale-venv   tools/oracle-stella: the Atari 2600's oracle
 #   atari800  atari800 5.2.0 built as libatari800, in ~/tools/atari800      tools/oracle-atari800: the Atari 800XL's oracle
 #          (needs cc, make, zlib's and libpng's headers)
-#   innoextract  innoextract 1.9 in ~/tools/innoextract     `pisco build`: a recipe's `innosetup` extract step (its
-#                                                          static Linux build; pisco fetches it itself when it is not here)
-#   cabextract  cabextract 1.11 in ~/tools/cabextract       `pisco build`: a recipe's cab extract step (built from its
-#                                                          source; needs cc and make)
+#   innoextract  innoextract 1.9 in ~/tools/innoextract     to compare pisco's own reading of an `innosetup` step with
+#                                                          innoextract's (its static Linux build); pisco needs it not
+#   cabextract  cabextract 1.11 in ~/tools/cabextract       to compare pisco's reading of a `cab` step with cabextract's
+#                                                          (built from its source; needs cc and make); pisco needs it not
 #   linux-headers  the Linux kernel's headers (Alpine 3.20's linux-headers 6.6 and, for <drm/...>, its libdrm-dev, each
 #          checked by sha256) in ~/tools/linux-headers-6.6-r0      tools/build-fastfetch.sh, tools/build-neofetch.sh
 #   musl   musl 1.2.5 in ~/tools/musl-1.2.5                 fixtures/linux-hello, tools/build-fastfetch.sh: Linux apps are
