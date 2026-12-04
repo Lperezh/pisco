@@ -3,7 +3,8 @@
 # tests/store.sh: the store (docs/images.md#the-store, docs/spec/distribution.md), in a PISCO_HOME of its own.
 #   1. `pisco install hello32` (an official recipe, by its name) from another folder, then `pisco run hello32` there:
 #      it prints what hello prints
-#      `pisco open hello32 --no-browser` serves the installed app and the page on this machine, and prints the address
+#      `pisco open hello32 --no-browser`, with no Node on the PATH, serves the player and the installed app as
+#      docs/spec/image.md's tree (/play/, /images/, /files/sha256/: a file by its sha256, a Range of it), and prints the address
 #   2. a second app FROM the same base (the recipe copied under another name) shares the base's layer: one blob
 #   3. `pisco remove` of one keeps what the other uses, and frees the rest; installing again replaces, and leaves
 #      the app's saves alone
@@ -67,13 +68,24 @@ grep -q "PASS" $T/run.txt || bad "pisco run hello32 printed: $(head -3 $T/run.tx
 [ -d $PISCO_HOME/saves/hello32 ] || bad "no saves/hello32"
 grep -q "^hello32 .*official" <<< "$($P list)" || bad "pisco list: $($P list)"
 $P inspect hello32 > /dev/null || bad "pisco inspect hello32"
-# pisco open: the page and the installed image are served at the address it prints (no browser is started here)
-(cd $T/elsewhere && exec $P open hello32 --no-browser > $T/open.txt 2>&1) & opened=$!
+# pisco open: the page and the installed image are served at the address it prints (no browser is started here), by
+# pisco itself as docs/spec/image.md's tree, with no Node on the PATH
+(cd $T/elsewhere && PATH=/nonexistent exec $P open hello32 --no-browser > $T/open.txt 2>&1) & opened=$!
 for _ in $(seq 50); do grep -q "^hello32: http://127.0.0.1:" $T/open.txt 2> /dev/null && break; sleep 0.1; done
-url=$(sed -n 's/^hello32: \(http:[^ ]*\)$/\1/p' $T/open.txt)
-[ "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 200 ] || bad "pisco open: the page is not served at the address it prints: $(cat $T/open.txt)"
-curl -s "${url%%/browser/*}/files/0/index.json" | grep -q '"org.pisco.source":"official"' || bad "pisco open: the installed image is not served beside the page"
-pkill -P $opened 2> /dev/null; kill $opened 2> /dev/null
+url=$(sed -n 's/^hello32: \(http:[^ ]*\)$/\1/p' $T/open.txt); O=${url%%/play/*}; v=$($P --version | sed -n 's/^pisco //p')
+case $url in */play/$v/?app=hello32*) ;; *) bad "pisco open: not the player's address: $(cat $T/open.txt)" ;; esac
+curl -s -D $T/open.h -o $T/open.html "$url"; grep -q "^HTTP/1.1 200" $T/open.h && grep -qi "^cross-origin-embedder-policy: require-corp" $T/open.h && grep -q "pisco-version\" content=\"$v\"" $T/open.html || bad "pisco open: the page is not served at the address it prints: $(cat $T/open.txt $T/open.h)"
+curl -s "$O/images/hello32/$v/index.json" | grep -q '"org.pisco.source":"official"' || bad "pisco open: the installed image is not served beside the page"
+curl -s "$O/images/hello32/$v/drive.json" > $T/drive.json
+f=$(node -pe 'const e = JSON.parse(require("fs").readFileSync(process.argv[1])).entries.find((e) => e.type === "f" && e.size > 100); e.sha256 + " " + e.size' $T/drive.json)
+[ "$(curl -s "$O/files/sha256/${f% *}" | sha256sum | cut -d' ' -f1)" = "${f% *}" ] || bad "pisco open: a file of the drive is not its sha256's bytes ($f)"
+curl -s -D $T/range.h -H 'Range: bytes=10-19' -o $T/range.bin "$O/files/sha256/${f% *}"; grep -q "^HTTP/1.1 206" $T/range.h && [ "$(wc -c < $T/range.bin)" = 10 ] || bad "pisco open: no Range: $(head -3 $T/range.h)"
+grep -q "public, max-age=31536000, immutable" $T/range.h || bad "pisco open: a file is not said to never change"
+# the same bytes as tools/web-export.mjs writes for the same image: drive.json and the player's page
+node tools/web-export.mjs $T/export $PISCO_HOME/apps/hello32 > /dev/null || bad "tools/web-export.mjs hello32"
+cmp -s $T/drive.json $T/export/images/hello32/$v/drive.json || bad "pisco open: its drive.json is not tools/web-export.mjs's"
+curl -s "$O/play/$v/" | cmp -s - $T/export/play/$v/index.html || bad "pisco open: its page is not tools/web-export.mjs's"
+kill $opened 2> /dev/null; wait $opened 2> /dev/null
 
 # 2. another app FROM base/windows-x86:1 shares its layer
 mkdir -p $T/hello-again
@@ -217,7 +229,7 @@ for n in 1 2; do
     m=$([ $n = 1 ] && echo write || echo read)
     CHROME=$chrome node tests/open-saves.mjs "$url" $T/chrome hello32 $m > $T/saves$n.txt 2>&1 || bad "pisco open, run $n ($m): $(cat $T/saves$n.txt)"
   fi
-  pkill -P $o 2> /dev/null; kill $o 2> /dev/null; wait $o 2> /dev/null
+  kill $o 2> /dev/null; wait $o 2> /dev/null
 done
 [ -n "$chrome" ] || echo "pisco open: no Chrome here: the saved file across two runs is not checked (only the port)"
 
