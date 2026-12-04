@@ -10,3 +10,6 @@ saveExact: true
 allowBuilds:
   lefthook: true
   workerd: true
+overrides:
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+  vitest: 5.1.2

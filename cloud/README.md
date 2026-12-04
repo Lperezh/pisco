@@ -2,22 +2,34 @@
 
 One Worker, `pisco-site`, at https://pisco.rccpr.tech, and one R2 bucket, `pisco-files`, declared by the Alchemy stack
 `Pisco` (`apps/infra/alchemy.run.ts`). The Worker serves the static pages (`apps/site/public/`) and the bucket's
-objects. Rules for agents: [AGENTS.md](AGENTS.md).
+objects. Until the catalogue's page replaces it (C2), the page at `/` is the "Soon" page that the placeholder stack
+`PiscoPlaceholder` showed (`site/soon/`), with its logo, a copy of `docs/img/pisco.png`. Rules for agents: [AGENTS.md](AGENTS.md).
 
 ## What it serves
 
-| Path                                                    | From                                                                           | `Cache-Control`                       |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------- |
-| `/files/sha256/<hex>`                                   | the bucket, key as the path                                                    | `public, max-age=31536000, immutable` |
-| `/images/<app>/<version>/blobs/sha256/<hex>`            | the bucket                                                                     | `public, max-age=31536000, immutable` |
-| `/images/…` (anything else: `index.json`, `drive.json`) | the bucket                                                                     | `public, max-age=60`                  |
-| `/play/<version>/`                                      | the bucket, `play/<version>/index.html`; `/play/<version>` is sent there (301) | `public, max-age=60`                  |
-| `/play/…`, `/media/…`                                   | the bucket                                                                     | `public, max-age=60`                  |
-| anything else                                           | the static pages                                                               | Cloudflare's assets' own              |
+| Path                                                    | From                                                                                                                                      | `Cache-Control`                       |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `/`                                                     | the catalogue's page (`catalogue/index.html` in the bucket, below), or the Soon page while there is none                                  | `no-cache`                            |
+| `/catalogue/`                                           | the catalogue's page, as `tools/catalogue.mjs` writes it, with a link to run each published app (below); `/catalogue` is sent there (301) | `no-cache`                            |
+| `/files/sha256/<hex>`                                   | the bucket, key as the path                                                                                                               | `public, max-age=31536000, immutable` |
+| `/images/<app>/<version>/blobs/sha256/<hex>`            | the bucket                                                                                                                                | `public, max-age=31536000, immutable` |
+| `/images/…` (anything else: `index.json`, `drive.json`) | the bucket                                                                                                                                | `no-cache`                            |
+| `/play/<version>/`                                      | the bucket, `play/<version>/index.html`; `/play/<version>` is sent there (301)                                                            | `no-cache`                            |
+| `/play/…`, `/media/…`, `/catalogue/…`, `/measured/…`    | the bucket                                                                                                                                | `no-cache`                            |
+| anything else                                           | the static pages (`apps/site/public/`: the Soon page, its logo)                                                                           | Cloudflare's assets' own              |
+
+This is the server [docs/spec/image.md](../docs/spec/image.md#an-image-over-http) asks for: content-addressed
+objects never change; the documents and the page are revalidated (`no-cache`, a 304 when they have not changed).
+
+**The first page.** Until the store exists, `/` is the catalogue's page, with `<base href="/catalogue/">` so that
+its relative links (`index.json`) still work. The Worker adds "Run it here" below an app's name for each app the
+catalogue's `index.json` says is published (`needs` `pull`) whose image of the catalogue's `pisco` version is on the
+site (`images/<app>/<pisco>/index.json`): a link to `/play/<pisco>/?app=<app>`, with `&needs=webgpu` when the
+catalogue says it draws (`needs_gpu`). While the bucket has no catalogue, `/` is the Soon page.
 
 Every response, errors included, carries `Cross-Origin-Opener-Policy: same-origin`,
 `Cross-Origin-Embedder-Policy: require-corp`, `Cross-Origin-Resource-Policy: same-origin` and
-`X-Content-Type-Options: nosniff`: a page of this origin is cross-origin isolated, and the player can sit in an iframe
+`X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`: a page of this origin is cross-origin isolated, and the player can sit in an iframe
 of the same origin. Only `GET` and `HEAD` are answered (405 otherwise). A path segment must start with a letter or a
 digit and use only `A-Z a-z 0-9 . _ ~ + -`; anything else under the four roots is a 404.
 
@@ -38,11 +50,19 @@ with wasm's magic, `application/json` if it parses as JSON, `application/octet-s
 
 ## Putting files in the bucket
 
-`pnpm put <tree> [--bucket pisco-files]` puts a folder laid out as the site serves it (`images/`, `files/`, `play/`,
-`media/`: what `tools/web-export.mjs` writes) through Cloudflare's API. Content-addressed objects already there are
+`pnpm put <tree> [--bucket pisco-files]` puts a folder laid out as the site serves it (`images/`, `files/`, `play/`:
+what `tools/web-export.mjs` writes; `catalogue/`, `measured/`, `media/`: what `tools/catalogue.mjs` and the release's
+measurements write) through Cloudflare's API. Content-addressed objects already there are
 skipped, and one whose content's sha256 is not its name is refused. Content-addressed objects go first, the rest
 after, so an `index.json` never names a blob that is not there yet. It reads `CLOUDFLARE_API_TOKEN` (R2 write) and
 `CLOUDFLARE_ACCOUNT_ID`.
+
+`publish.yml` does it for each app it publishes, after pushing it to the registry: `tools/web-export.mjs` writes the
+image and the page to `out/site/`, and `pnpm put ../out/site` puts them. Only for a real publication (never a dry
+run), and only while `PISCO_CLOUD_DEPLOY` is `true` and the secrets are there.
+
+**Locally**, `pnpm dev [<tree>] [--port 8788]` runs the same Worker in miniflare with the tree put in a local bucket,
+through the same code as `pnpm put`: `http://127.0.0.1:8788/play/<version>/?app=doom`.
 
 ## Deploying
 
@@ -67,6 +87,6 @@ State lives in the Worker `alchemy-state-store-pisco`, never the account's share
 
 ## Developing
 
-`pnpm check` (types, lint, format), `pnpm test` (the Worker in miniflare, the uploader, the rules), `pnpm test:rules`
+`pnpm check` (types with `tsc` 7, then `vp lint` and `vp fmt --check`: Vite+ 1.9.0, its config in `vite.config.ts`), `pnpm test` (`vp test`) (the Worker in miniflare, the uploader, the rules), `pnpm test:rules`
 (anti-slop's own rule tests). The git hooks (`lefthook.yml` at the repository's root) run `pnpm check` before a commit
 and `pnpm test` before a push, only when a file under `cloud/` changed; `.github/workflows/cloud.yml` runs the same.

@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 export const immutable = "public, max-age=31536000, immutable";
-export const shortLived = "public, max-age=60";
+export const shortLived = "no-cache";
 
 export type Target =
   | { readonly kind: "bucket"; readonly key: string; readonly cacheControl: string }
   | { readonly kind: "redirect"; readonly location: string }
+  | { readonly kind: "home" }
+  | { readonly kind: "catalogue" }
   | { readonly kind: "assets" }
   | { readonly kind: "missing" };
 
-export const bucketRoots: ReadonlyArray<string> = ["images", "files", "play", "media"];
+export const bucketRoots: ReadonlyArray<string> = ["images", "files", "play", "media", "catalogue", "measured"];
+
+export const cataloguePageKey = "catalogue/index.html";
+export const catalogueIndexKey = "catalogue/index.json";
 const segment = /^[A-Za-z0-9][A-Za-z0-9._~+-]*$/;
 const sha256 = /^[0-9a-f]{64}$/;
 
@@ -32,11 +37,19 @@ export const isServableKey = (key: string): boolean => {
 export const targetOf = (pathname: string): Target => {
   const parts = pathname.split("/").slice(1);
 
+  if (pathname === "/") {
+    return { kind: "home" };
+  }
+
+  if (pathname === "/catalogue/") {
+    return { kind: "catalogue" };
+  }
+
   if (!bucketRoots.includes(parts[0] ?? "")) {
     return { kind: "assets" };
   }
 
-  if (parts[0] === "play" && parts.length === 2 && segment.test(parts[1] ?? "")) {
+  if (pathname === "/catalogue" || (parts[0] === "play" && parts.length === 2 && segment.test(parts[1] ?? ""))) {
     return { kind: "redirect", location: `${pathname}/` };
   }
 

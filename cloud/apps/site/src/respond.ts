@@ -5,6 +5,7 @@ export const isolation = {
 
   "Cross-Origin-Resource-Policy": "same-origin",
   "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
 } as const;
 
 export const withIsolation = (response: Response): Response => {

@@ -1,7 +1,8 @@
 # Notes for agents in cloud/
 
 cloud/ is PISCO's site on Cloudflare: one Worker at https://pisco.rccpr.tech that serves the pages and, from an R2
-bucket, the apps' files (`/images/`, `/files/`, `/play/`, `/media/`) with the headers a page needs to run them. It is
+bucket, the apps' files (`/images/`, `/files/`, `/play/`, `/media/`) and the catalogue (`/catalogue/`, at `/` too),
+with the headers a page needs to run them. It is
 a pnpm workspace of its own; nothing outside cloud/ depends on it. What it serves and how is in [README.md](README.md).
 
 ## Effect
@@ -17,7 +18,7 @@ above are there after `pnpm install` in cloud/.
 apps/infra/alchemy.run.ts   the Stack "Pisco": the bucket and the Worker. Nothing imports it
 apps/site/src/              the Worker (workers types; imports nothing of Alchemy or Node)
 apps/site/public/           the static pages, served through the Worker
-apps/site/scripts/          Node scripts: put a tree in the bucket (put.ts), the smoke test's file
+apps/site/scripts/          Node scripts: put a tree in the bucket (put.ts), the site locally (dev.ts), the smoke file
 apps/site/test/             Vitest: the real Worker in miniflare; smoke.test.ts runs against a deployed site
 apps/store/                 the store's plan, owned by the planning workspace: leave it alone
 .agents/skills/             skills (learn-alchemy, test-behaviour, uncomplect, investigate-a-failure); UPSTREAM.md

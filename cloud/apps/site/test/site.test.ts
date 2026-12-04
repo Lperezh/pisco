@@ -5,9 +5,9 @@ import { Effect, FileSystem, Layer, Path } from "effect";
 import { sha256Hex } from "../scripts/objects.ts";
 import { putTree } from "../scripts/put-tree.ts";
 import { smokeKey, writeSmokeTree } from "../scripts/smoke-tree.ts";
-import { LocalSite, localStore } from "./local-site.ts";
+import { LocalSite, localStore } from "../scripts/local-site.ts";
 import { rawGet } from "./raw-get.ts";
-import { fileByRange, fileCompressed, fileWhole, pageIsIsolated } from "./smoke-checks.ts";
+import { fileByRange, fileCompressed, fileWhole, logoIsServed, pageIsIsolated } from "./smoke-checks.ts";
 
 const site = Layer.provideMerge(localStore, LocalSite.layer);
 const environment = Layer.mergeAll(site, NodeServices.layer);
@@ -40,6 +40,7 @@ layer(environment)("the site", (it) => {
       yield* writeSmokeTree(root);
       yield* putTree(root);
       yield* pageIsIsolated(url);
+      yield* logoIsServed(url);
       yield* fileWhole(url);
       yield* fileByRange(url);
       yield* fileCompressed(url);
@@ -79,7 +80,7 @@ layer(environment)("the site", (it) => {
       const json = yield* rawGet(`${url}/images/doom/9.9.9/index.json`, { "Accept-Encoding": "gzip" });
       assert.strictEqual(json.headers["content-type"], "application/json");
       assert.strictEqual(json.headers["content-encoding"], "gzip");
-      assert.strictEqual(json.headers["cache-control"], "public, max-age=60");
+      assert.strictEqual(json.headers["cache-control"], "no-cache");
     }),
   );
 
@@ -113,6 +114,81 @@ layer(environment)("the site", (it) => {
       assert.strictEqual(posted.status, 405);
       assert.strictEqual(posted.headers["cross-origin-opener-policy"], "same-origin");
     }),
+  );
+});
+
+const row = (name: string) => `<tr id="${name}"><td><b>${name}</b><br><code>${name}</code></td><td>base</td></tr>`;
+
+layer(environment)("the site's first page", (it) => {
+  const catalogue = {
+    schema: 1,
+    pisco: "9.9.9",
+    images: "ghcr.io/yhozen/pisco",
+    apps: [
+      { name: "doom", app: "doom", needs: "pull", needs_gpu: true, base: "base/xbox-series:1" },
+      { name: "fastfetch", app: "fastfetch", needs: "pull", needs_gpu: false },
+      { name: "cowsay", app: "cowsay", needs: "pull" },
+      { name: "tag", app: "tag", needs: "publisher" },
+    ],
+  };
+
+  const page = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>PISCO: the catalogue</title></head><body>
+<p>The same list as JSON: <a href="index.json">index.json</a>.</p>
+<table><tbody>
+${["doom", "fastfetch", "cowsay", "tag"].map(row).join("\n")}
+</tbody></table></body></html>
+`;
+
+  it.effect("is the Soon page while the bucket has no catalogue", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+      const home = yield* rawGet(`${url}/`);
+
+      assert.strictEqual(home.status, 200);
+      assert.match(home.body.toString("utf8"), /Soon/);
+      assert.strictEqual((yield* rawGet(`${url}/catalogue/`)).status, 404);
+    }),
+  );
+
+  it.effect("is the catalogue's page, with a link to run each published app whose image is on the site", () =>
+    Effect.gen(function* () {
+      const { url } = yield* LocalSite;
+
+      const root = yield* writeTree(
+        new Map([
+          ["catalogue/index.json", text(JSON.stringify(catalogue))],
+          ["catalogue/index.html", text(page)],
+          ["images/doom/9.9.9/index.json", index],
+          ["images/fastfetch/9.9.9/index.json", index],
+        ]),
+      );
+
+      yield* putTree(root);
+
+      const home = yield* rawGet(`${url}/`, { "Accept-Encoding": "identity" });
+      const html = home.body.toString("utf8");
+
+      assert.strictEqual(home.status, 200);
+      assert.strictEqual(home.headers["cross-origin-embedder-policy"], "require-corp");
+      assert.strictEqual(home.headers["cache-control"], "no-cache");
+      assert.include(html, '<base href="/catalogue/">');
+      assert.include(html, 'href="/play/9.9.9/?app=doom&needs=webgpu"');
+      assert.include(html, 'href="/play/9.9.9/?app=fastfetch"');
+      assert.notInclude(html, "app=cowsay");
+      assert.notInclude(html, "app=tag");
+
+      const own = yield* rawGet(`${url}/catalogue/`);
+
+      assert.notInclude(own.body.toString("utf8"), "<base");
+      assert.include(own.body.toString("utf8"), 'href="/play/9.9.9/?app=doom&needs=webgpu"');
+      assert.strictEqual((yield* rawGet(`${url}/catalogue`)).headers["location"], "/catalogue/");
+
+      const json = yield* rawGet(`${url}/catalogue/index.json`, { "Accept-Encoding": "identity" });
+
+      assert.strictEqual(json.headers["content-type"], "application/json");
+      assert.strictEqual(JSON.parse(json.body.toString("utf8")).pisco, "9.9.9");
+    }).pipe(Effect.scoped),
   );
 });
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { serveObject } from "./bucket.ts";
+import { cataloguePage } from "./catalogue.ts";
 import { targetOf } from "./paths.ts";
 import { plain, withIsolation } from "./respond.ts";
 
@@ -18,6 +19,14 @@ export default {
     const target = targetOf(url.pathname);
 
     switch (target.kind) {
+      case "home":
+        return (
+          (await cataloguePage(request, env.BUCKET, "/catalogue/")) ?? withIsolation(await env.ASSETS.fetch(request))
+        );
+
+      case "catalogue":
+        return (await cataloguePage(request, env.BUCKET, null)) ?? plain(404, "Not found");
+
       case "assets":
         return withIsolation(await env.ASSETS.fetch(request));
       case "redirect":
