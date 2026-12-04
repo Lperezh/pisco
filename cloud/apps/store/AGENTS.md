@@ -42,8 +42,9 @@ library, and do not take Effect UI code from memory or from the web.
   BuildStep, Facts, Command) and are styled through the kit's `data-*` attributes, as the mocks already are. A
   change to how something looks is a change to the design: say so in the pull request, with before and after.
 - **The logo is the real one**: [docs/img/pisco.png](../../../docs/img/pisco.png), the glass of pisco on ice. It
-  is the mark in the site's bar, the page's icon and the picture a shared link shows. The mocks' orange dot beside
-  the word PISCO was a stand-in for it. The dot stays only where it means "running".
+  is the mark in the site's bar, the page's icon and the picture a shared link shows. It is the only version (256
+  pixels): scale it down, never up, never redraw it. The mocks' orange dot beside the word PISCO was a stand-in
+  for it. The dot stays only where it means "running".
 - **One direction of data.** The Model is a Schema. Messages are facts that happened (`ClickedPlay`,
   `PlayerReportedFirstFrame`), never orders. `init`, `update` and `view` are pure; everything else is a Command
   that comes back as a Message, a failure included. A page's state is a tagged union, never a set of booleans.
@@ -67,6 +68,9 @@ library, and do not take Effect UI code from memory or from the web.
 - **Keyboard, contrast, reduced motion** are part of done. The motion rules are in `docs/design/store.md`.
 
 ## Checks
+
+- `cloud/`'s lint (oxlint with `@cloudflare/oxlint-config` and anti-slop, its Effect rules included) and format
+  check pass. Fix what they report; a rule turned off for one line says why.
 
 - A Story for every `update` that has a branch; a Scene for every page, driven by roles and names, not by classes.
   Plant a wrong transition and watch the test fail before trusting it.

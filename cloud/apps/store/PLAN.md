@@ -12,15 +12,19 @@ what to do when that is in place. The rules for whoever writes its code are in [
   [docs/design/store/](../../../docs/design/store/README.md), direction "Index" (paper and ink, one accent, the
   stage always dark). The mocks run real PISCO 0.2.0 apps; the owner played Doom in them on a Mac.
 - **The logo**: the real one, [docs/img/pisco.png](../../../docs/img/pisco.png), in the site's bar, as the page's
-  icon and in the picture of a shared link. The mocks' dot and wordmark were a stand-in. The file is 256 by 256
-  pixels: larger sizes (an icon for a phone's home screen, the shared picture) need its source from the owner.
+  icon and in the picture of a shared link. The mocks' dot and wordmark were a stand-in. It is the only version
+  there is (256 by 256 pixels, made once): smaller sizes are scaled from it; nothing is drawn larger than 256
+  pixels from it (a shared link's picture puts it, at its size, on the page's background); do not redraw it.
 - **Where it lives**: https://pisco.rccpr.tech, on Cloudflare, declared with Alchemy in `cloud/apps/infra`. The
   store, the player and the apps' files are one origin, because the player needs cross-origin isolation and keeps
   saves by origin.
 - **No server of ours behind it**: every page is made at build time from the catalogue and hydrated. On a
   person's computer the same pages talk to `pisco`'s local server (`127.0.0.1:7472`).
 - **The stack**: Effect 4.2 with Effect UI, pinned exactly; Vite; the kit's headless components under the mocks'
-  CSS. No Foldkit, no React.
+  CSS. No Foldkit, no React. Lint and format as the rest of `cloud/`: oxlint and oxfmt, with
+  `@cloudflare/oxlint-config` and anti-slop's rules, its Effect rules included.
+- **Deploying**: by hand with Alchemy, from the planning workspace, until GitHub Actions has the secrets.
+- **GitHub Pages stays the changelog's.** The catalogue moves to the site; the old file there is frozen for 0.2.x.
 
 ## What it waits for
 
@@ -81,7 +85,6 @@ From the mocks ([store.md](../../../docs/design/store.md), its last section), no
 6. "Ask for it": a public GitHub issue with a file's name, size and fingerprint, when the person clicks.
 7. No analytics, said in one line.
 8. Windows for the store on a person's computer: when, and through what.
-9. The logo's source, larger than 256 pixels.
 
 ## Not checked by the mocks
 
