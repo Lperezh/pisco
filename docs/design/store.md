@@ -237,6 +237,9 @@ What it must measure: the size of clang and wasm-ld built for the browser, and h
 pieces take to compile in a tab against 408.5 s natively; the tab's peak memory; whether innoextract and
 cabextract run in the tab; whether a build can resume after the tab is closed.
 
+Measured (X0): [research/builder-in-the-page.md](../research/builder-in-the-page.md). It runs: Narbacular Drop from its
+installer in 515 s in a tab against 210 s natively on the same machine, most of it one lifted function.
+
 ### Questions only the owner can answer
 
 1. Where does the web store live, given GitHub Pages' headers and ghcr.io's lack of CORS?

@@ -9,13 +9,30 @@ What `pisco serve` answers, and what a page (the store's library, its build page
 
 - **One address: `http://127.0.0.1:7472/`**, always. The page keeps an app's saves in the browser's storage (OPFS),
   which belongs to an origin, port included: a server on another port each run would lose them. `pisco open`
-  serves its page on the same port, so the two run one at a time. (`PISCO_PORT` says another port, for tests
-  only.)
+  is the same server (it uses a `pisco serve` of its version that is running, or starts one of its own until
+  Ctrl-C). (`PISCO_PORT` says another port, for tests only.)
 - It listens on `127.0.0.1` only, and answers only requests whose `Host` is `127.0.0.1:7472` or `localhost:7472`
   (`421` otherwise: a name of another site pointed at this computer gets nothing).
 - Every answer carries `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp` and
   `Cross-Origin-Resource-Policy: same-origin`, so the page around a player is cross-origin isolated, as the player
   needs. API answers are `Cache-Control: no-store`.
+
+## The player and the images
+
+Besides the API, the server serves the tree of [an image over HTTP](image.md#an-image-over-http), for the apps
+installed on this computer, so that the store's pages and the player are of one origin:
+
+| Path | Is |
+|---|---|
+| `/play/<version>/` | the player of this `pisco`'s version ([player.md](../player.md)): `?app=<app>` runs an installed app; another version is `404` |
+| `/images/<app>/<version>/index.json`, `drive.json`, `blobs/sha256/<d>` | an installed app's image (its manifest, config and modules; its files are in `drive.json`) |
+| `/files/sha256/<hex>` | a file of an installed app's drive, by the sha256 of its bytes |
+
+`drive.json` and the files are made from the image's layers when first asked for, the same bytes as
+`tools/web-export.mjs` writes. Blobs and files are `Cache-Control: public, max-age=31536000, immutable` and answer
+`Range`; the documents (`index.json`, `drive.json`, the player's files) are `no-cache`, and sent gzip-compressed
+when the browser takes it. Blobs and files are not compressed here: on this computer's loopback that costs time
+and saves nothing. `GET /v1/apps` gives each app's `play`, the player's address for it.
 
 ## Other origins
 

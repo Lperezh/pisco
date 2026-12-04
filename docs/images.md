@@ -161,7 +161,7 @@ its program. What the machine needs besides:
 | To | Needs |
 |---|---|
 | run an app (`pisco run`) | Node 24 (`--chrome`: Google Chrome too) |
-| see and play one (`pisco open`) | Node 24 (it serves the page) and a browser with WebGPU |
+| see and play one (`pisco open`) | a browser with WebGPU (`pisco` serves the page itself) |
 | build one (`pisco build`, `pisco install` of an app that is built here) | bash and Python 3 (the import table, the recipe's CPU); curl and tar. The compiler is fetched ([below](#the-toolchain)); the installers are read by `pisco` |
 | take a recipe from a git source | git |
 
@@ -184,8 +184,10 @@ pisco list; pisco remove hello32
 (the hellos, fastfetch, cowsay) is all there, and an app that draws (Doom, Narbacular Drop, Tag) runs unseen, its
 frames going to a null GPU. That is what the tests and scripted sessions use, and `pisco run` says so when such an
 app is started from a terminal. `pisco open <app> [--port <n>] [--browser <name> | --no-browser] [-- arguments]` is for a person: it
-serves the installed app and the page (`web/browser`) on this machine with `tools/serve.mjs` at
-`http://127.0.0.1:7472/`, always that port (the page keeps an app's saves by its origin, port included: a port of its
+serves the player (`web/browser`, [player.md](player.md)) and the app on this machine at
+`http://127.0.0.1:7472/play/<version>/?app=<app>`, as the tree of [an image over HTTP](spec/image.md#an-image-over-http).
+`pisco` serves it itself: Node is not needed to see and play an app. When a `pisco serve` of the same version is
+running it is used instead (for an installed app). Always that port (the page keeps an app's saves by its origin, port included: a port of its
 own each run, as before, lost them), prints the address,
 and opens it in Chrome when Chrome is there, otherwise in the system's default browser (`--browser <name>`
 names another: a program, or on macOS an application; `--browser default` is the system's; `--no-browser` only
@@ -348,7 +350,7 @@ Both are pisco 0.2.0, so each replaces the other in `$PISCO_HOME/kit/0.2.0`; ins
   Daggerfall and the PS5 demo.
 - **`--chrome`** runs `tools/run-chrome.mjs` through the host (`BUN_BE_BUN=1`: the host is then Bun itself), and
   `tools/serve.mjs` the same way; with no node on the PATH, hello32 printed what it prints with Node. `pisco open`
-  starts `tools/serve.mjs` through the host too.
+  needs no host: `pisco` serves the page itself.
 - **Licence:** Bun is MIT, but it links JavaScriptCore and WebKit (LGPL-2.0-or-later and BSD), tinycc (LGPL-2.1) and
   BSD, MIT and Apache libraries statically ([THIRD_PARTY.md](../THIRD_PARTY.md)). A kit with the host carries Bun's
   notice beside it (`bin/pisco-host.LICENSE.md`, Bun's `LICENSE.md` at its tag, by sha256), and `LICENSES/` has the

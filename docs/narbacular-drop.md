@@ -109,6 +109,11 @@ When `fmod.dll` beside it is the unpacked one, it lifts too (78,137 instructions
 its code): running the game's own FMOD is a real alternative to implementing its 33 functions. The packed
 DLL as shipped is not liftable; a recipe has to unpack it or leave it out.
 
+One body (0x4976ca to 0x4c318e, six entry points into it) is 1.8 MB of C, and clang took 150 s for it at -O1,
+three quarters of the build. Since 2026-12-04 the lifter writes it as 13 parts (`split_body`): `pisco build` with
+an empty cache went from 210.0 s to 92.8 s on a 4-thread VM, with the same files and the same session
+checkpoints ([research/builder-in-the-page.md](research/builder-in-the-page.md#the-steps)).
+
 ## Where it gets to in our runtime (M2)
 
 ```sh
