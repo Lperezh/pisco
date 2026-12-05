@@ -884,7 +884,7 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
     }
     let program_map: BTreeMap<String, String> = if base.os == "linux" { lift_of.iter().map(|(g, k)| (format!("/{g}"), digest_of[k].clone())).collect() } else { BTreeMap::new() };
     let registry = recipe::merge_registry(&base.registry, &r.registry);
-    let config = json!({
+    let mut config = json!({
         "schema": 1, "name": r.name, "platform": r.platform, "abi": oci::ABI,
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "architecture": base.architecture, "os": base.os, "base": base.reference(),
@@ -905,6 +905,8 @@ pub fn build(root: &Path, o: &Opts) -> R<()> {
         "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r),
             "programs": if user_lifts.is_empty() { serde_json::Value::Null } else { json!(user_lifts.iter().map(|(n, l)| (n.clone(), l.key.clone())).collect::<BTreeMap<_, _>>()) } },
     });
+    // (a machine's RAM: in the config only when the recipe says it, so that every other image is as it was)
+    if let Some(m) = r.memory { config["run"]["memory"] = json!(m); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
     descs.push(module.descriptor());

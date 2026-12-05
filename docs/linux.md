@@ -463,6 +463,41 @@ Measured (`tests/run.sh p9`, 15 s): Linux mounted the share; agentfs-sdk read wh
 bytes), and the guest read what the host wrote. A snapshot taken with a file open and a loop writing over 9P went on
 in another process: the open file read on, and the loop's lines were 1 to 1,650 in order.
 
+## What it took (K16): the machine's state in the page
+
+The page keeps the same file in OPFS with `&state=<name>` ([player.md](player.md#the-apps-state-version-2)):
+`web/browser/state.js`, loaded by `web/browser/main.js` only then, on AgentFS's SDK and Turso's wasm build (one
+module of 16 MB, `tools/setup-agentfs.sh page`). The machine's worker copies the chunks (`web/state.mjs`, as in Node),
+and the page writes them. A machine goes on from the last snapshot when the page loads again; `&fresh=1` boots it,
+`&at=<id>` goes on from another. The page around asks for a snapshot, the list, or a restore, through the player's
+messages (version 2). The 9P share is Node's only: the page answers the device's every message with an error.
+
+Measured in headless Chrome (SwiftShader, 4 cores), Linux's shell (`rdinit=/bin/sh`) with a file in its tmpfs and a
+variable: the snapshot asked when the console printed a line, at its prompt. The machine waited 145.1 ms (all of its
+memory looked at: 2,757 chunks of 17,700 copied); the page hashed them in 168 ms, gzipped them in 991 ms (9,171 KiB)
+and wrote the file in 6.4 s. A second page read it in 691 ms, unzipped it in 197 ms, and the shell went on 1.95 s
+after the read: `echo "got $X $(cat /tmp/note)"` printed `got 42 kept`.
+
+## The demo image
+
+`recipes/linux-demo` is the same kernel with a busybox of 49 applets and sprout (`fixtures/linux-sprout`), a garden
+of our own that grows in the terminal: `/init` starts it at once, and `s` drops to a shell. Its files are
+`tools/build-linux-demo.sh`'s, from `tools/build-linux.sh`'s kernel and busybox source. It is not published
+(`packaging/registry.toml`, as `linux`). `[run] memory = 48` gives the machine 48 MiB of RAM, not 256: the recipe's
+`run.memory` goes into the image's config (only when the recipe says it: `recipes/linux` builds to the same manifest
+as before) and the host reads it as `SW_MEMORY`. `tests/run.sh demo` draws 12 frames in Node and compares the first
+and the last with `fixtures/linux-sprout/expected.txt`.
+
+Measured against the full image (`recipes/linux`), headless Chrome, 4 cores, loopback:
+
+| | the demo | the full image |
+|---|---|---|
+| the module | 78.3 MB, 10.3 MB in brotli (quality 5, as `tools/serve.mjs` sends it) | 229.3 MB, 28.1 MB in brotli |
+| the page, from fetching to starting | 3.2 and 3.7 s | 9.7 and 9.6 s |
+
+And the demo at its 48 MiB against the same image at `&SW_MEMORY=256`, sprout running, Pss 35 s after the start (two
+runs each, within 3 MB): the renderer 412 MB against 697 MB, all of Chrome's processes 777 MB against 1,063 MB.
+
 ## Limits
 
 - In the page only programs lifted before it starts run: those of the build, and those an image carries already
@@ -480,7 +515,7 @@ in another process: the open file read on, and the loop's lines were 1 to 1,650 
 - One CPU. The network only in Node, IPv4 only, and of UDP only DHCP and DNS (unkernel's stack has no more). The
   disk's writes stay in memory: the file it was read from does not change.
 - Only what was lifted before the kernel starts can run: here the kernel and busybox.
-- Snapshots in Node only (K15); the page keeps no state. None of a machine with a network, none after a program was
+- Snapshots in Node (K15) and in the page with `&state=` (K16); the 9P share in Node only. None of a machine with a network, none after a program was
   lifted while the machine ran. What the stack of pull requests #85 to #90 did beyond this (the page, sync, Teleport)
   is research: [research/state-on-the-machine.md](research/state-on-the-machine.md).
 
@@ -504,3 +539,5 @@ in another process: the open file read on, and the loop's lines were 1 to 1,650 
 | K13 | libraries: one a program is linked against, one it opens (`dlopen`), each lifted when its code is first met | done |
 | K14 | a network: virtio's network device, unkernel's network stack in Node; a lease, a name and a page fetched | done |
 | K15 | the machine's state in a file, in Node (`SW_STATE`): snapshots of only what changed, gone on from in another process, autosaves, an app's saves in the same file, the guest's files over virtio-9p (`SW_9P`); off unless asked for | done (`tests/run.sh snapshot saves p9`) |
+| K16 | the same in the page (`&state=`): snapshots in OPFS, gone on from when the page loads again; the player's messages for it | done (`tests/run.sh web`, `STATE_IMAGE`) |
+| K17 | a slim image for the demo (`recipes/linux-demo`, `run.memory`) | done (`tests/run.sh demo`) |
