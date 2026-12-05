@@ -63,7 +63,10 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   framework, with no Android system under it. Natively (the oracle, `android/`) a third-party app reaches its login
   screen and its login request is answered. On the lifted machine (`base/android-x64`, `recipes/android`, in Node)
   ART prints a hello program and exits 0, and the app's login screen matches the oracle's but for the text cursor's
-  20 pixels. The first run lifts 321 libraries (about two hours on 8 cores). The page is next.
+  20 pixels; typed into, its login request's answer is the oracle's to the pixel. A library's lift is kept wherever
+  the library is mapped (`pic_delta`): the first run lifts for about 45 minutes on 8 cores, and a run with the
+  lifts kept lifts nothing and shows the login screen in 40 s. In progress: the login screen in the page (AR4),
+  signed in (AR5).
 - **App images**: `pisco build` makes an image FROM one base per runtime (`bases/`), the only list of the
   runtime's files; one app of each base is built twice with empty caches to equal digests (`tests/run.sh images`).
 
