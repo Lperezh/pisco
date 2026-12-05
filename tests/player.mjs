@@ -16,7 +16,7 @@
 //   5. the app's state (version 2): in 1 to 4, without `state=`, nothing of it fetched (web/browser/state.js,
 //      web/state.mjs, npm/); with `state=1` and no bundle in the tree, `no-state` and the app runs as without. With
 //      STATE_IMAGE=<a machine's image, built with snapshots> and out/npm/agentfs-browser.js (tools/setup-agentfs.sh
-//      page): it is exported into the tree with the bundle, and a snapshot asked, listed, and gone on from in a page
+//      page): it is exported into the tree with the bundle, an app's save goes into the file, and a snapshot asked, listed, and gone on from in a page
 //      loaded again (STATE_MORE: more of the player's options for it, as SW_CMDLINE=<a command line with a shell>)
 import { spawn } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -205,6 +205,10 @@ const c = await chrome(gpuFlags);
   else {
     const r = spawn(process.execPath, [path.join(root, 'tools/web-export.mjs'), tree, '--version', version, '--no-player', image], { stdio: 'ignore' }); await new Promise((res) => r.on('close', res));
     if (!had) { fs.mkdirSync(path.dirname(bundle), { recursive: true }); fs.copyFileSync(made, bundle); }
+    // an app that is not a machine: its save in the file, not in OPFS's folder
+    await c.open(`app=crash&more=${encodeURIComponent('state=1&autostart=1')}`);
+    const sv = await c.until((m) => m.type === 'save', 30000);
+    ok(sv?.player === 2 && sv.where === 'state' && sv.name === 'test.sav', `crash, state=1: its save ${sv?.name} in ${sv?.where} (the file, not OPFS's folder)`);
     const name = JSON.parse(fs.readFileSync(path.join(image, 'index.json'), 'utf8')).manifests[0].annotations['org.opencontainers.image.ref.name'].replace(/:.*/, '');
     const from = requests.length;
     await c.open(`app=${name}&more=${encodeURIComponent(`state=player-test&fresh=1&autostart=1${process.env.STATE_MORE ? `&${process.env.STATE_MORE}` : ''}`)}`);
