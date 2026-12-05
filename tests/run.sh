@@ -128,6 +128,9 @@
 #            the cage; its sound not silent and the same on a second run; its FMOD calls against Wine's +snoop trace
 #            when the oracle's is there), system.opt written by Quit and read again by a second run (SW_SAVES), then
 #            the same in Chrome: the session's screenshots, and a reload that finds system.opt in OPFS (minutes)
+#   demo     tests/demo.sh: the demo image (recipes/linux-demo, run.memory = 48), when it is built into
+#            out/images/linux-demo (tools/build-linux-demo.sh, then pisco build): its /init draws 12 frames of sprout's
+#            garden and the machine ends; the first and the last as fixtures/linux-sprout/expected.txt. Not a default step
 #   images   tests/images.sh: app images (M6): `pisco build` of hello32 and, from the user's installer (ND_SETUP; skipped
 #            without it), Narbacular Drop, each twice with empty caches (the same manifest digest), their shared base
 #            layer, a registry-only rebuild that lifts, compiles and links nothing, then `pisco run` of the menu-to-level
@@ -577,6 +580,7 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
           elif [ ! -f out/gdk-samples/pbr-local/SimplePBR.exe ] && [ ! -d "$WINSDK/xwin" ]; then echo "skip  pbr: the sample is not built and there are no SDKs to build it in WINSDK=$WINSDK"
           else LINES_SHOWN=3 step pbr tests/gfx/pbr.sh; fi ;;
   images) LINES_SHOWN=9 step images tests/images.sh ;;
+  demo)   if [ -f out/images/linux-demo/index.json ]; then step demo tests/demo.sh; else echo "skip  demo: out/images/linux-demo is not built (tools/build-linux-demo.sh, then pisco build recipes/linux-demo)"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;
   mohaagfx) if [ -f out/img-mohaa/index.json ]; then LINES_SHOWN=5 step mohaagfx tests/gfx/mohaa-chrome.sh; else echo "skip  mohaagfx: out/img-mohaa is not built (the mohaa step builds it)"; fi ;;
   glffp)  if command -v naga > /dev/null; then step glffp tests/gfx/gl-ffp.sh; else echo "skip  glffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

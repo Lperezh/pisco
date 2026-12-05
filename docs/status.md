@@ -358,6 +358,9 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   machine's snapshots in an AgentFS file in OPFS, gone on from when the page loads again; the player says `snapshot`,
   `restored`, `snapshots` and `no-state`, and takes `snapshot`, `snapshots` and `restore` (version 2 of its
   messages). Without `&state=` the page fetches nothing of it (`tests/player.mjs`). The 9P share stays Node's.
+- **K17, done**: a slim image for the demo, `recipes/linux-demo` ([linux.md](linux.md#the-demo-image)): busybox with
+  49 applets and sprout, a garden in the terminal, at 48 MiB of RAM (a recipe's `run.memory`); its module is a third
+  of the full image's. Not published.
 - **Research, the tabc PoC**: Docker Hub's `alpine:3.24.4` (amd64) as a container on the lifted Linux, in a tab,
   its programs lifted ahead and carried by the image (`recipes/alpine`, `[lifter] lifted`), measured against tabc
   on the same machine and browser ([research/tabc-poc.md](research/tabc-poc.md)): level with tabc's own arm64 on

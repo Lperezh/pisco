@@ -46,7 +46,7 @@ export const blobPath = (digest) => `blobs/sha256/${digest.replace(/^sha256:/, '
 // and the runtime's settings the image makes: SW_REGISTRY, the registry values rt/windows-x86/advapi32.c reads
 // ("<key>\t<name>\tdword|sz\t<value>" a line); for a Linux app SW_EXE, its path from the root, which tells the
 // runtime that its root is the image's drive (rt/linux-x64/fs.c); for a machine's app (rt/microvm-x64) SW_INITRD and
-// SW_CMDLINE, its kernel's initramfs and command line
+// SW_CMDLINE and SW_MEMORY, its kernel's initramfs, its command line and its RAM (MiB)
 export function settings(config) {
   const linux = config.os === 'linux' || config.os === 'microvm';
   const exe = linux || config.os === 'ps5' ? config.run.exe.split('/').filter(Boolean).join('/') : config.run.exe.replace(/^[cC]:\\/, '').split('\\').filter(Boolean).join('/');
@@ -58,6 +58,7 @@ export function settings(config) {
   if (config.os === 'microvm') {
     if (config.run.initrd) env.SW_INITRD = config.run.initrd.split('/').filter(Boolean).join('/');
     if (config.run.cmdline) env.SW_CMDLINE = config.run.cmdline;
+    if (config.run.memory) env.SW_MEMORY = String(config.run.memory);
   }
   // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console.
   // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'

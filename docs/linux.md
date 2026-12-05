@@ -478,6 +478,26 @@ memory looked at: 2,757 chunks of 17,700 copied); the page hashed them in 168 ms
 and wrote the file in 6.4 s. A second page read it in 691 ms, unzipped it in 197 ms, and the shell went on 1.95 s
 after the read: `echo "got $X $(cat /tmp/note)"` printed `got 42 kept`.
 
+## The demo image
+
+`recipes/linux-demo` is the same kernel with a busybox of 49 applets and sprout (`fixtures/linux-sprout`), a garden
+of our own that grows in the terminal: `/init` starts it at once, and `s` drops to a shell. Its files are
+`tools/build-linux-demo.sh`'s, from `tools/build-linux.sh`'s kernel and busybox source. It is not published
+(`packaging/registry.toml`, as `linux`). `[run] memory = 48` gives the machine 48 MiB of RAM, not 256: the recipe's
+`run.memory` goes into the image's config (only when the recipe says it: `recipes/linux` builds to the same manifest
+as before) and the host reads it as `SW_MEMORY`. `tests/run.sh demo` draws 12 frames in Node and compares the first
+and the last with `fixtures/linux-sprout/expected.txt`.
+
+Measured against the full image (`recipes/linux`), headless Chrome, 4 cores, loopback:
+
+| | the demo | the full image |
+|---|---|---|
+| the module | 78.3 MB, 10.3 MB in brotli (quality 5, as `tools/serve.mjs` sends it) | 229.3 MB, 28.1 MB in brotli |
+| the page, from fetching to starting | 3.2 and 3.7 s | 9.7 and 9.6 s |
+
+And the demo at its 48 MiB against the same image at `&SW_MEMORY=256`, sprout running, Pss 35 s after the start (two
+runs each, within 3 MB): the renderer 412 MB against 697 MB, all of Chrome's processes 777 MB against 1,063 MB.
+
 ## Limits
 
 - In the page only programs lifted before it starts run: those of the build, and those an image carries already
@@ -520,3 +540,4 @@ after the read: `echo "got $X $(cat /tmp/note)"` printed `got 42 kept`.
 | K14 | a network: virtio's network device, unkernel's network stack in Node; a lease, a name and a page fetched | done |
 | K15 | the machine's state in a file, in Node (`SW_STATE`): snapshots of only what changed, gone on from in another process, autosaves, an app's saves in the same file, the guest's files over virtio-9p (`SW_9P`); off unless asked for | done (`tests/run.sh snapshot saves p9`) |
 | K16 | the same in the page (`&state=`): snapshots in OPFS, gone on from when the page loads again; the player's messages for it | done (`tests/run.sh web`, `STATE_IMAGE`) |
+| K17 | a slim image for the demo (`recipes/linux-demo`, `run.memory`) | done (`tests/run.sh demo`) |
