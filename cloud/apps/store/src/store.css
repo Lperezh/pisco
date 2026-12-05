@@ -1,0 +1,3 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* The mocks' CSS, unchanged: docs/design/store/store.css, which imports tokens.css beside it. */
+@import "../../../../docs/design/store/store.css";
