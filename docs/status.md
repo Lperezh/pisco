@@ -55,6 +55,10 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   (Rust, C++ with libc++/libunwind, a multi-image app with a DLL) and XCL's console test app (46 of its
   50 checks in Node, where the 4 that read pixels back cannot pass; all 50 in Chrome, below).
 - wasm32 vs wasm64 measured (`docs/memory.md`).
+- **Research, an Android runtime** ([research/android-runtime.md](research/android-runtime.md)): one third-party
+  app measured for a runtime with no kernel and no system image. The lifter reads its x86-64 libraries; its Dalvik
+  bytecode goes to C and wasm (a fixture's output the JVM's); its own code starts on AOSP's framework under
+  Robolectric, to the login screen. Not built: the class library, a collector, threads, the graphics natives.
 - **App images**: `pisco build` makes an image FROM one base per runtime (`bases/`), the only list of the
   runtime's files; one app of each base is built twice with empty caches to equal digests (`tests/run.sh images`).
 
