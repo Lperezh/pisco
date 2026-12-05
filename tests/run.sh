@@ -31,6 +31,10 @@
 #            out/fastfetch: lifted, run in Node in strict mode on the virtual clock with its logo left out and its
 #            output as for a pipe; what it prints must be recipes/fastfetch/traces/pipe.txt (FASTFETCH_RECORD=1
 #            records it again). Then its image, built by `pisco build` and run by `pisco run`, must print the same
+#   x64      tests/x64.sh: our x86-64 test programs (linux-hello, linux-proc, avx one check at a time, bench and the
+#            reductions in tools/x64/repro) on the fork of unkernel with an x86-64 front end, against their native runs
+#            (docs/research/x86-paths.md); tools/x64/setup.sh fetches it (KERNEL=: another build, ours from
+#            tools/x64/build-kernel.sh); not a default step
 #   avx      tests/avx.sh: fixtures/avx (AVX, AVX2, FMA and BMI, built for Zen 2 with musl) lifted, its results against
 #            what it printed on the CPU (fixtures/avx/expected.txt); skipped without musl
 #   cowsay   cowsay on perl (docs/cowsay.md), when tools/build-cowsay.sh has built its root into out/cowsay: its image
@@ -553,6 +557,7 @@ for s in ${*:-build layout spec store node bench win32 dos atari2600 atari800xl 
           elif [ ! -f "$REDIST/vcruntime140.dll" ]; then echo "skip  desireplay: no MSVC runtime DLLs in REDIST=$REDIST"
           else LINES_SHOWN=4 step desireplay tests/gfx/desireplay.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
+  x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;
   *) echo "unknown step: $s"; fail=1 ;;
 esac; done

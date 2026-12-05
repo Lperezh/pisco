@@ -340,7 +340,36 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   with an amd64 image's programs lifted and run as tasks of its own kernel (`kw_run` patched to ask PISCO first),
   programs met for the first time lifted on the host by tabc's supervisor. Against tabc on the same machine and
   browser: compute 1.4 to 4 times faster, processes and memory about level, cold start about level.
-- **Next**: the network in the page.
+- **Research, a Linux desktop in a tab** ([research/linux-gui.md](research/linux-gui.md), `tools/tabc-pisco`): tabc's
+  page with a display (unkernel's framebuffer and evdev): Xorg, JWM or twm, xterm, xeyes and xclock, arm64 on kwemu
+  and amd64 with PISCO. A program not lifted yet starts at once on qemu-user in the guest while the host lifts it (and
+  its libraries) for the next run; a library is lifted once for every program (an address from its path, a canonical
+  image). A signal's frame goes below x86-64's red zone (the lifted Xorg loads every font), a function the lifter
+  missed is lifted again with the task asleep, and the lifter takes an address taken in code as an entry even inside
+  the function it decodes (JWM on x86-64). With Xorg drawing into the framebuffer itself (`ShadowFB` off), the lifted
+  desktop is faster than kwemu's on every measure (xterm's start, its scroll, `xsetroot`). A task that cannot go to
+  qemu-user gets the functions at its address lifted shallow in about a second. GTK 3's `gtk3-demo` (60 libraries,
+  glycin's Rust image loaders) maps its window; on the way, the lifter bounds Rust's jump tables (a range carried
+  back, a table read up to the next object) and the page and supervisor stop waiting on held connections and stale
+  locks.
+- **Research, x86-64 paths** ([research/x86-paths.md](research/x86-paths.md)): why the lifted path is rough (a
+  compiler in the run path, translation that must be complete, a foreign system-call ABI), why a lifted kernel is
+  not a CPU, and the direction: an x86-64 front end in kwemu with the x86-64 ABI in the kernel (a fork of unkernel,
+  pinned), unkernel's own SDK and page in tabc's place, the lifter as an optional accelerator for hot functions, a
+  hosted cache for free packages; how a random AppImage runs.
+- **Research, the fork measured** (x86-paths.md, section 8; `tests/run.sh x64`): it boots on unkernel's SDK and runs
+  our process and libc tests as natively; two bugs reduced to small programs (scalar SSE arithmetic reads 16 bytes;
+  `vdpps` and `vtestps` missing), integer code at 1.4 to 2.8 times aarch64's time, SHA-NI at about 1 MB/s.
+- **Research, our fork** (x86-paths.md, section 9; `tools/x64/build-kernel.sh`, `tools/x64/patches`): the fork's
+  head fixes both bugs and passes `tests/run.sh x64`. Our patch on it runs scalar SSE float in the decoded tier and
+  the JIT, with wasm float arithmetic where it is the x86 result: `bench.c`'s float part takes 1.8 s instead of
+  55.6 s (aarch64: 0.6 s). It is checked against the CPU on edge values and passes the fork's own suite.
+- **Research, the amd64 desktop and go or no-go** (x86-paths.md, section 10): Debian amd64 built by the fork's recipe
+  with our pins, X.Org, twm, xterm and GTK 3's demos on the fork's page in Chrome, nothing lifted. Memory operands, byte
+  compares, rotates and immediate stores in the decoded tier and JIT: gtk3-demo's start 21.6 s to 14.8 s (arm64: 4.1 s).
+  box64 crashes on our test programs and is 10 times slower to start one. Go, on our fork; the gap is the interpreter.
+- **Next**: the interpreter for code that runs once (flags when read, cheaper memory checks and dispatch), the
+  remaining generic ops (`add [mem], imm`, `bzhi`, `mul`), then SHA-NI and packed float.
 
 ## Known limits
 
