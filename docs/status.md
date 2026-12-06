@@ -59,6 +59,15 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   app measured for a runtime with no kernel and no system image. The lifter reads its x86-64 libraries; its Dalvik
   bytecode goes to C and wasm (a fixture's output the JVM's); its own code starts on AOSP's framework under
   Robolectric, to the login screen. Not built: the class library, a collector, threads, the graphics natives.
+- **Research, a machine's state as one file** ([research/state-as-a-file.md](research/state-as-a-file.md) and the pages
+  it links): measured on a stack of pull requests (#85 to #90) kept at the tag `research/state-stack`, not merged. A
+  running Linux was snapshotted into an AgentFS database and went on from it in another process, Chrome to Node and
+  back; after the first, a snapshot of the demo image copied 158 of 1,092 chunks and the machine waited 1.3 to 1.8 ms;
+  a second snapshot with 3 of 64 chunks changed pushed 59 KiB through a Turso sync server on this machine (its cloud
+  not checked); the guest wrote 16 MiB into the file over virtio-9p in 2.3 s. An app's saves went into the same
+  file. A running game's own snapshot is researched only: Doom's memory is 14.1 MiB of non-zeros, and a replay of its
+  input reaches the same 7,156 frames. Nothing of it is on `main`; it is taken again in pieces, state off unless asked
+  for.
 - **The Android runtime** ([android.md](android.md)): one Android process on the system image's own ART and
   framework, with no Android system under it. Natively (the oracle, `android/`) a third-party app reaches its login
   screen and its login request is answered. On the lifted machine (`base/android-x64`, `recipes/android`, in Node)
@@ -341,6 +350,18 @@ reasoning and the measurements: [research/kernel-as-an-app.md](research/kernel-a
   first met (`fixtures/linux-dyn`), as on QEMU.
 - **K14, done**: a network in Node (`SW_NET=1`): virtio's network device and unkernel's network stack; a DHCP
   lease, a name looked up and a page fetched from the host.
+- **K15, done in Node**: the machine's state in a file
+  ([linux.md](linux.md#what-it-took-k15-the-machines-state-in-a-file-node)): with `SW_STATE=<file>` a running Linux is
+  snapshotted into an AgentFS database and goes on from it in another process; after the first, a snapshot copies only
+  the chunks whose pages were written; autosaves; an app's saves in the same file; a folder of the file shared with the
+  guest over virtio-9p (`SW_9P`). Without `SW_STATE` no state code is imported (`tests/run.sh microvm`).
+- **K16, done**: the same in the page, with `&state=` ([player.md](player.md#the-apps-state-version-2)): a
+  machine's snapshots in an AgentFS file in OPFS, gone on from when the page loads again; the player says `snapshot`,
+  `restored`, `snapshots` and `no-state`, and takes `snapshot`, `snapshots` and `restore` (version 2 of its
+  messages). Without `&state=` the page fetches nothing of it (`tests/player.mjs`). The 9P share stays Node's.
+- **K17, done**: a slim image for the demo, `recipes/linux-demo` ([linux.md](linux.md#the-demo-image)): busybox with
+  49 applets and sprout, a garden in the terminal, at 48 MiB of RAM (a recipe's `run.memory`); its module is a third
+  of the full image's. Not published.
 - **Research, the tabc PoC**: Docker Hub's `alpine:3.24.4` (amd64) as a container on the lifted Linux, in a tab,
   its programs lifted ahead and carried by the image (`recipes/alpine`, `[lifter] lifted`), measured against tabc
   on the same machine and browser ([research/tabc-poc.md](research/tabc-poc.md)): level with tabc's own arm64 on

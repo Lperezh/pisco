@@ -379,6 +379,125 @@ Two things the network brought out, which were not the network's:
 and `wget` a page from a web server on the host's loopback. The page has no network yet: it needs a host that
 terminates the frames there (unkernel's own does it through a Wisp server over a WebSocket).
 
+## What it took (K15): the machine's state in a file (Node)
+
+A running machine is snapshotted into one file, an [AgentFS](https://github.com/tursodatabase/agentfs) database
+(SQLite), and goes on from it in another process. This is the machine's part of the research in
+[research/state-as-a-file.md](research/state-as-a-file.md), taken again from `main` with the state off unless a run
+asks for it: in Node only, with `SW_STATE=<file>`. Without it a run imports none of this code
+(`web/state-node.mjs`, `web/state.mjs`, `web/p9.mjs`), the machine never asks for a snapshot and has no 9P device
+(`tests/run.sh microvm` checks the imports). The page answers the new host functions as a host with no state does
+(`snapshot` 0, every 9P message `Rlerror`).
+
+- **All the machine is in the module's memory**: its RAM, its registers (`Cpu`, `Machine`), the APIC, the 16550, virtio's
+  queues, the disk's bytes, the runtime's own heap. What is not is the host stack of each kernel task (JSPI). A snapshot
+  is taken where those hold nothing the guest's stacks do not (`rt/microvm-x64/snapshot.c`): at a poll at a function's
+  start, or at a halt, once no task waits in a fault's handler (each level says whether a fresh host stack could go
+  back where it returns: `resumable`). The lifter makes the instruction after a `hlt` an entry, as it already did for
+  return addresses.
+- **Going on** (`rt_restore`): the memory is put back into a new instance of the same module, its programs' modules
+  loaded first as they were (the same table slots, the same addresses). Every host stack is dropped; the CPU goes on
+  where the snapshot was taken, and every other task starts afresh on a new host stack when it is switched to, as a
+  task never run does. The clock goes on from the machine's time, at the pace of the host that goes on (below).
+- **The file** (`web/state.mjs`): `/machine/snapshots/<id>.json` (where the CPU goes on, the memory's size, its chunks by
+  sha256, the console's last screen, its parent), `/machine/chunks/<sha256>` (each chunk gzipped, zeros left out, one
+  file however many snapshots hold it), `machine:head` (the last taken, where a run goes on from) and a log of every
+  snapshot and restore (`agentfs timeline <file>`). Every row is numbered by what it is (a file's inode by the hash
+  of its path), so that a file could later be synced between devices; the sync itself, its branches and the lease
+  that hands a machine over are research only ([research/state-sync.md](research/state-sync.md)).
+- **Only what changed**: the runtime marks the pages of RAM it writes (`rt/microvm-x64/mmu.c`, `ram_dirty`: every write
+  that is not a TLB hit, every page a device's write covers; a TLB entry lets a page be written only once it is
+  marked), and `rt_snapshot_plan(chunk, all)` tells the host which chunks to copy. Chunks are 16 KiB.
+- **An app's saves** go into the same file with `SW_STATE`, under `/saves/<app>/`, instead of `SW_SAVES`
+  ([research/game-state.md](research/game-state.md)); `tests/run.sh saves` checks it with `fixtures/saves`.
+- **Not kept**: a machine with a network (its peers' connections are the host's) and a run that lifted a program while
+  it ran (that program's module is not in the image) refuse a snapshot.
+
+```sh
+tools/setup-agentfs.sh                                   # out/npm: agentfs-sdk and Turso's engine for Node
+SW_STATE=out/states/linux.db SW_CMDLINE="$(cat recipes/linux/cmdline) rdinit=/bin/sh" target/release/pisco run out/images/linux
+                                                         # a shell; Ctrl-] keeps it in the file; the same again goes on from it
+node tools/state.mjs out/states/linux.db                 # its snapshots, as a tree
+```
+
+Measured on `main` with this change (`tests/run.sh snapshot`, 4 cores, Node 24): the test kernel snapshotted in ring 3
+at 0x400000 and went on in another process to its end, as `fixtures/microvm-hello/expected.txt`. Linux's shell (a
+file in its tmpfs, a variable, a folder, a counter in the background) went on in another process from a file of
+12,028 KiB; the snapshot was 9,189 KiB gzipped. Five autosaves in 12 s: the machine waited 131.8 ms for the first (all
+of its memory looked at) and 2.6 to 20.0 ms for the rest (only what changed). A disk read after going on was in the
+next snapshot (65,536 lines of 65,536 from the page cache, in a third process).
+
+### Autosaves
+
+`SW_AUTOSAVE=<seconds>` takes a snapshot that often while the machine runs; the newest `SW_AUTOSAVE_KEEP` (30) stay,
+never the head, a child of one that goes gets its parent, and every chunk no snapshot holds is deleted.
+
+### The clock after a snapshot
+
+Where someone types (`SW_CONSOLE=tty`) the machine's clock is the host's; fed from a pipe it is virtual, and an idle
+machine jumps to its next timer. Both were kept in the snapshot's memory, so a snapshot taken by a run fed from a pipe
+went on in a terminal with the virtual clock (the stack measured the guest's uptime 10159 to 11037 s ahead of the
+host's in 10 s). `rt_restore` reads the environment of the host that goes on and decides the pace from it again, and
+the console's input is open until that host says it ended. Measured: a machine fed from a pipe, snapshotted at
+0xffffffff8128c9d0 (`hrtimer_active`), went on where someone types, its clock 1.002 times as fast as the host's.
+
+### The 9P share
+
+With `SW_9P=<folder>` (and `SW_STATE`) that folder of the state file is the guest's too: a virtio-9p device tagged
+`state` (`rt/microvm-x64/p9.c`), and the kernel's `CONFIG_NET_9P`, `CONFIG_NET_9P_VIRTIO` and `CONFIG_9P_FS`, built
+in. Linux mounts it with `mount -t 9p -o trans=virtio,version=9p2000.L state /mnt`, and what it writes there is
+AgentFS's own rows, which `agentfs fs <file> cat` reads.
+
+- **The server** (`web/p9.mjs`, 9P2000.L) runs on Node's main thread, where the database is. The machine's worker hands
+  it a whole message (`host_p9`) and waits on a shared word until the answer is in memory, so no request is ever in
+  flight at a snapshot. Every message that writes is one transaction.
+- **The fids are in the module's memory** (a table of 8192 that the device allocates and the server reads and writes):
+  a snapshot holds them, a run that goes on tells the host where the table is again (`host_p9_open`), and the guest's
+  open files go on.
+- **The files are not in a snapshot**: they are the user's, and going back to an older memory must not roll them back.
+  Linux's v9fs with its default `cache=none` keeps no file's data, so it reads what is there; a fid whose file was
+  removed meanwhile answers `ESTALE`.
+- Not done: extended attributes (none), locks (always granted), a file the host writes while the machine runs.
+
+Measured (`tests/run.sh p9`, 15 s): Linux mounted the share; agentfs-sdk read what the guest wrote there (588,895
+bytes), and the guest read what the host wrote. A snapshot taken with a file open and a loop writing over 9P went on
+in another process: the open file read on, and the loop's lines were 1 to 1,650 in order.
+
+## What it took (K16): the machine's state in the page
+
+The page keeps the same file in OPFS with `&state=<name>` ([player.md](player.md#the-apps-state-version-2)):
+`web/browser/state.js`, loaded by `web/browser/main.js` only then, on AgentFS's SDK and Turso's wasm build (one
+module of 16 MB, `tools/setup-agentfs.sh page`). The machine's worker copies the chunks (`web/state.mjs`, as in Node),
+and the page writes them. A machine goes on from the last snapshot when the page loads again; `&fresh=1` boots it,
+`&at=<id>` goes on from another. The page around asks for a snapshot, the list, or a restore, through the player's
+messages (version 2). The 9P share is Node's only: the page answers the device's every message with an error.
+
+Measured in headless Chrome (SwiftShader, 4 cores), Linux's shell (`rdinit=/bin/sh`) with a file in its tmpfs and a
+variable: the snapshot asked when the console printed a line, at its prompt. The machine waited 145.1 ms (all of its
+memory looked at: 2,757 chunks of 17,700 copied); the page hashed them in 168 ms, gzipped them in 991 ms (9,171 KiB)
+and wrote the file in 6.4 s. A second page read it in 691 ms, unzipped it in 197 ms, and the shell went on 1.95 s
+after the read: `echo "got $X $(cat /tmp/note)"` printed `got 42 kept`.
+
+## The demo image
+
+`recipes/linux-demo` is the same kernel with a busybox of 49 applets and sprout (`fixtures/linux-sprout`), a garden
+of our own that grows in the terminal: `/init` starts it at once, and `s` drops to a shell. Its files are
+`tools/build-linux-demo.sh`'s, from `tools/build-linux.sh`'s kernel and busybox source. It is not published
+(`packaging/registry.toml`, as `linux`). `[run] memory = 48` gives the machine 48 MiB of RAM, not 256: the recipe's
+`run.memory` goes into the image's config (only when the recipe says it: `recipes/linux` builds to the same manifest
+as before) and the host reads it as `SW_MEMORY`. `tests/run.sh demo` draws 12 frames in Node and compares the first
+and the last with `fixtures/linux-sprout/expected.txt`.
+
+Measured against the full image (`recipes/linux`), headless Chrome, 4 cores, loopback:
+
+| | the demo | the full image |
+|---|---|---|
+| the module | 78.3 MB, 10.3 MB in brotli (quality 5, as `tools/serve.mjs` sends it) | 229.3 MB, 28.1 MB in brotli |
+| the page, from fetching to starting | 3.2 and 3.7 s | 9.7 and 9.6 s |
+
+And the demo at its 48 MiB against the same image at `&SW_MEMORY=256`, sprout running, Pss 35 s after the start (two
+runs each, within 3 MB): the renderer 412 MB against 697 MB, all of Chrome's processes 777 MB against 1,063 MB.
+
 ## Limits
 
 - In the page only programs lifted before it starts run: those of the build, and those an image carries already
@@ -396,6 +515,9 @@ terminates the frames there (unkernel's own does it through a Wisp server over a
 - One CPU. The network only in Node, IPv4 only, and of UDP only DHCP and DNS (unkernel's stack has no more). The
   disk's writes stay in memory: the file it was read from does not change.
 - Only what was lifted before the kernel starts can run: here the kernel and busybox.
+- Snapshots in Node (K15) and in the page with `&state=` (K16); the 9P share in Node only. None of a machine with a network, none after a program was
+  lifted while the machine ran. What the stack of pull requests #85 to #90 did beyond this (the page, sync, Teleport)
+  is research: [research/state-on-the-machine.md](research/state-on-the-machine.md).
 
 ## Progress
 
@@ -416,3 +538,6 @@ terminates the frames there (unkernel's own does it through a Wisp server over a
 | K12 | a distribution's program, position-independent and dynamically linked: Alpine's busybox on musl's loader | done |
 | K13 | libraries: one a program is linked against, one it opens (`dlopen`), each lifted when its code is first met | done |
 | K14 | a network: virtio's network device, unkernel's network stack in Node; a lease, a name and a page fetched | done |
+| K15 | the machine's state in a file, in Node (`SW_STATE`): snapshots of only what changed, gone on from in another process, autosaves, an app's saves in the same file, the guest's files over virtio-9p (`SW_9P`); off unless asked for | done (`tests/run.sh snapshot saves p9`) |
+| K16 | the same in the page (`&state=`): snapshots in OPFS, gone on from when the page loads again; the player's messages for it | done (`tests/run.sh web`, `STATE_IMAGE`) |
+| K17 | a slim image for the demo (`recipes/linux-demo`, `run.memory`) | done (`tests/run.sh demo`) |
