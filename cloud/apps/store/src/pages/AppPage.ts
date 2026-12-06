@@ -7,7 +7,7 @@ import type { View } from "effect/ui";
 import { Component, Head } from "effect/ui";
 import { Html, HtmlHead } from "effect/ui/html";
 import type { CatalogueApp, Input } from "../catalogue/app.ts";
-import { ReadApp } from "../catalogue/Catalogue.ts";
+import { lastRead, ReadApp } from "../catalogue/Catalogue.ts";
 import type { Kind } from "../catalogue/words.ts";
 import {
   aboutMinutes,
@@ -452,15 +452,15 @@ export const AppPageNoDeps = Html.component({
 }).make({
   init: () => ({}),
   update: ($) => $,
-  head: ({ queries }) =>
-    AsyncResult.isSuccess(queries.app)
-      ? [
-          Head.title(`${queries.app.value.title} · PISCO`),
-          HtmlHead.meta({ name: "description", content: queries.app.value.blurb }),
-        ]
-      : [],
+  head: ({ queries }) => {
+    const app = lastRead(queries.app);
+
+    return AsyncResult.isSuccess(app)
+      ? [Head.title(`${app.value.title} · PISCO`), HtmlHead.meta({ name: "description", content: app.value.blurb })]
+      : [];
+  },
   view: (h) =>
-    AsyncResult.matchWithError(h.queries.app, {
+    AsyncResult.matchWithError(lastRead(h.queries.app), {
       onInitial: () => h.p.class("empty").children("Reading the catalogue…"),
       onError: (error) =>
         Match.value(error).pipe(

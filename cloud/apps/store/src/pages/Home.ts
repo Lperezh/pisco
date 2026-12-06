@@ -8,7 +8,7 @@ import { Html } from "effect/ui/html";
 import { Tabs } from "effect/ui/kit";
 import type { CatalogueApp } from "../catalogue/app.ts";
 import { isTest } from "../catalogue/browse.ts";
-import { ReadApps } from "../catalogue/Catalogue.ts";
+import { lastRead, ReadApps } from "../catalogue/Catalogue.ts";
 import { LEVELS, systemOf, systemsOf } from "../catalogue/words.ts";
 import { AppCard } from "../components/AppCard.ts";
 import { ShieldIcon } from "../components/icons.ts";
@@ -234,7 +234,7 @@ export const HomePageNoDeps = Html.component({
           ),
       );
 
-    return AsyncResult.match(h.queries.apps, {
+    return AsyncResult.match(lastRead(h.queries.apps), {
       onInitial: () => h.div(hero([]), own, levels),
       onFailure: () => h.div(hero([]), Unreadable(h), own, levels),
       onSuccess: ({ value }) => h.div(hero(value), cards(value), machines(value), own, levels),

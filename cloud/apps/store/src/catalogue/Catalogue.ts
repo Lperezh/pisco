@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The catalogue, and the two questions the pages ask it. The pages are made with the answers in them; a browser
-// fetches index.json only when a person goes on to a page whose answer it does not have.
-import { Array as Arr, Context, Effect, Layer, Schema } from "effect";
+// The catalogue, and the two questions the pages ask it. The pages are made with the answers in them, and shown with
+// them at once; the browser then reads the site's index.json, once, and every page is drawn from that.
+import { Array as Arr, Cause, Context, Effect, Layer, Option, Schema } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
+import { AsyncResult } from "effect/reactivity";
 import { Query } from "effect/ui";
 import { Apps, CatalogueApp } from "./app.ts";
 
@@ -60,10 +61,23 @@ export class Catalogue extends Context.Service<
 
 export class NoSuchApp extends Schema.TaggedError<NoSuchApp>()("NoSuchApp", { name: Schema.String }) {}
 
+// Not "Infinity": an answer that came in a page made at build time is then read again as the page starts. The site's
+// catalogue changes without the store being built again.
+const staleTime = "1 hour";
+
+const isUnreadable = Schema.is(CatalogueUnreadable);
+
+// When the catalogue cannot be read again, what the page was made with is still the best answer. An app that is no
+// longer in it is another matter: that is an answer.
+export const lastRead = <A, E>(result: AsyncResult.AsyncResult<A, E>): AsyncResult.AsyncResult<A, E> =>
+  AsyncResult.isFailure(result) && Option.exists(Cause.findErrorOption(result.cause), isUnreadable)
+    ? Option.getOrElse(result.previousSuccess, () => result)
+    : result;
+
 export class ReadApps extends Query.Service<ReadApps>()("store/ReadApps", {
   success: Apps,
   error: CatalogueUnreadable,
-  staleTime: "Infinity",
+  staleTime,
 }) {
   static readonly layer = this.toLayer(Effect.map(Catalogue, (catalogue) => () => catalogue.apps));
 }
@@ -72,7 +86,7 @@ export class ReadApp extends Query.Service<ReadApp>()("store/ReadApp", {
   args: { name: Schema.String },
   success: CatalogueApp,
   error: Schema.Union([CatalogueUnreadable, NoSuchApp]),
-  staleTime: "Infinity",
+  staleTime,
 }) {
   static readonly layer = this.toLayer(
     Effect.map(

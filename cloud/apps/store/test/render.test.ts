@@ -44,4 +44,12 @@ describe("the prerendered page", () => {
       assert.include(app.head, "<title data-eui>Paint · PISCO</title>");
     }),
   );
+
+  it.effect("the page for an address with no file says so, and has what the browser finds it by", () =>
+    Effect.gen(function* () {
+      const page = yield* render(StoreRoute.NotFound({ params: { "*": "404" } }));
+      assert.include(page.html, 'id="not-found"');
+      assert.include(page.html, "Nothing at this address");
+    }),
+  );
 });

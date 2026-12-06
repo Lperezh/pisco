@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { plugin } from "effect/ui/html/HtmlServerVite";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import type { Plugin } from "vite-plus";
 import { defineConfig } from "vite-plus";
 import { readRelease } from "./src/release/read.ts";
 
@@ -26,6 +29,27 @@ const headers = {
   "Cross-Origin-Resource-Policy": "same-origin",
 };
 
+// The preview answers an address with no file as Cloudflare's assets do with `not_found_handling: "404-page"`.
+const notFoundPage: Plugin = {
+  name: "store:not-found-page",
+  configurePreviewServer: (server) => () => {
+    server.middlewares.use((request, response, next) => {
+      // Vite has already put the file's name in place of a page's address, when there is one.
+      const { pathname } = new URL(request.url ?? "/", "http://localhost");
+
+      if (pathname.endsWith(".html") && existsSync(new URL(`dist${pathname}`, import.meta.url))) {
+        next();
+
+        return;
+      }
+
+      readFile(new URL("dist/404.html", import.meta.url)).then((page) => {
+        response.writeHead(404, { ...headers, "Content-Type": "text/html; charset=utf-8" }).end(page);
+      }, next);
+    });
+  },
+};
+
 // A build needs the release (the page that installs it would have no line to show); a development server can do without.
 const releaseFor = async (command: "build" | "serve") => {
   try {
@@ -43,7 +67,7 @@ const releaseFor = async (command: "build" | "serve") => {
 
 export default defineConfig(async ({ command }) => ({
   define: { "import.meta.env.VITE_PISCO_RELEASE": JSON.stringify(JSON.stringify(await releaseFor(command))) },
-  plugins: [plugin({ entry: "/src/entry.server.ts" })],
+  plugins: [plugin({ entry: "/src/entry.server.ts" }), notFoundPage],
   server: { fs: { allow: [repository] }, headers, proxy: fromSite },
   preview: { headers, proxy: fromSite },
 }));

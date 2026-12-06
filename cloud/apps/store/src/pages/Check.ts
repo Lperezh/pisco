@@ -7,7 +7,7 @@ import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlFiles } from "effect/ui/html";
 import { Progress } from "effect/ui/kit";
 import type { CatalogueApp } from "../catalogue/app.ts";
-import { ReadApps } from "../catalogue/Catalogue.ts";
+import { lastRead, ReadApps } from "../catalogue/Catalogue.ts";
 import { aboutMinutes, fileSize, kindOf, sentence } from "../catalogue/words.ts";
 import { DropIcon } from "../components/icons.ts";
 import { Poster } from "../components/Poster.ts";
@@ -249,7 +249,7 @@ export const CheckPageNoDeps = Html.component({
         .children(h.div.class("stack").children(h.h2(title), h.p(what), h.div.class("row").children(again)));
 
     const answer = (file: ReadOf) =>
-      AsyncResult.match(h.queries.apps, {
+      AsyncResult.match(lastRead(h.queries.apps), {
         onInitial: () => h.p.class("empty").children("Reading the catalogue…"),
         onFailure: () => Unreadable(h),
         onSuccess: ({ value }) => {
@@ -266,7 +266,7 @@ export const CheckPageNoDeps = Html.component({
         },
       });
 
-    const known = AsyncResult.match(h.queries.apps, {
+    const known = AsyncResult.match(lastRead(h.queries.apps), {
       onInitial: () => null,
       onFailure: () => Unreadable(h),
       onSuccess: ({ value }) =>

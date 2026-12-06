@@ -8,7 +8,7 @@ import { Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Tabs } from "effect/ui/kit";
 import type { CatalogueApp } from "../catalogue/app.ts";
-import { ReadApps } from "../catalogue/Catalogue.ts";
+import { lastRead, ReadApps } from "../catalogue/Catalogue.ts";
 import { aboutMinutes, kindOf, mb } from "../catalogue/words.ts";
 import { CommandLine } from "../components/CopyButton.ts";
 import { ShieldIcon } from "../components/icons.ts";
@@ -82,7 +82,7 @@ export const GetPageNoDeps = Html.component({
   view: (h, model) => {
     const { release } = h.props;
     const system = model.system ?? "mac";
-    const apps = AsyncResult.isSuccess(h.queries.apps) ? h.queries.apps.value : [];
+    const apps = AsyncResult.getOrElse(lastRead(h.queries.apps), () => []);
     const wanted = apps.find(({ install, name }) => name === h.props.app && install !== null);
 
     const step = (title: string, ...children: View.Children<typeof GetPageMessage.Type, never>) =>

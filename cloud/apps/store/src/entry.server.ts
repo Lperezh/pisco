@@ -21,5 +21,8 @@ export const prerender = Effect.gen(function* () {
     ...apps.map(({ name }) => StoreRoute.App.href({ params: { name } })),
     StoreRoute.Check.href(),
     StoreRoute.Get.href(),
+    // 404.html, for every address with no file. An app added to the catalogue after this build is at one of them: the
+    // browser reads the address and the site's catalogue, and shows its page.
+    "/404",
   ];
 }).pipe(Effect.provide(layerNode));

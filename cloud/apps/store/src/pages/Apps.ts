@@ -6,7 +6,7 @@ import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import type { CatalogueApp } from "../catalogue/app.ts";
 import { find, isTest } from "../catalogue/browse.ts";
-import { ReadApps } from "../catalogue/Catalogue.ts";
+import { lastRead, ReadApps } from "../catalogue/Catalogue.ts";
 import { KINDS, kindOf, systemsOf } from "../catalogue/words.ts";
 import { AppCard } from "../components/AppCard.ts";
 import { SearchIcon } from "../components/icons.ts";
@@ -217,7 +217,7 @@ export const AppsPageNoDeps = Html.component({
             h.span(KindMark(h, "yours"), " you give PISCO the file"),
           ),
       ),
-      AsyncResult.match(h.queries.apps, {
+      AsyncResult.match(lastRead(h.queries.apps), {
         onInitial: () => h.p.class("empty").children("Reading the catalogue…"),
         onFailure: () => Unreadable(h),
         onSuccess: ({ value }) => h.div(filters(value), results(value)),
