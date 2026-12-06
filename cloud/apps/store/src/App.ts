@@ -6,6 +6,7 @@ import { Html, HtmlHead } from "effect/ui/html";
 import { SiteBar, SiteFoot, TabBar } from "./components/SiteBar.ts";
 import { AppPage } from "./pages/AppPage.ts";
 import { AppsPage } from "./pages/Apps.ts";
+import { CheckPage } from "./pages/Check.ts";
 import { HomePage } from "./pages/Home.ts";
 import { NotFound, NotYet } from "./pages/NotHere.ts";
 import { StoreRoute } from "./routes.ts";
@@ -67,7 +68,7 @@ export const App = Html.component({
           // Keyed by the path alone: what is typed in the search changes the address, and the page must stay.
           Apps: (apps) => AppsPage(h, { key: StoreRoute.printPath(apps), props: { route: apps } }),
           App: (app) => AppPage(h, { key: StoreRoute.printPath(app), props: { name: app.params.name } }),
-          Check: () => NotYet(h, "Do you have the file?"),
+          Check: () => CheckPage(h, { key: "check" }),
           Get: () => NotYet(h, "Get PISCO"),
           NotFound: () => NotFound(h),
         }),

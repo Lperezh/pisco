@@ -2,7 +2,7 @@
 import { Effect, Schema } from "effect";
 import { Route } from "effect/ui";
 
-// The store's pages on the web. Check and Get say they are not here until their step (PLAN.md) lands.
+// The store's pages on the web. Get says it is not here until its step (PLAN.md) lands.
 export const StoreRoute = Route.union({
   Home: Route.make("/"),
   // What a person looks for is in the address, so a link or a reload shows the same apps.

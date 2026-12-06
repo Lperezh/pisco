@@ -74,7 +74,9 @@ export const paint: CatalogueApp = {
   maker: "Students",
   publisher: "The School",
   install: "pisco install paint",
-  inputs: [{ id: "installer", kind: "file", file: "Paint.exe", how: "publisher", sha256: ["ab"], size: 58_215_165 }],
+  inputs: [
+    { id: "installer", kind: "file", file: "Paint.exe", how: "publisher", sha256: ["ab".repeat(32)], size: 58_215_165 },
+  ],
   get: { installer: { how: "Free from The School", page: "https://school.example/paint" } },
   build: { seconds: 705, machine: "4 cores", date: "2026-12-04" },
   checked: checked("plays"),

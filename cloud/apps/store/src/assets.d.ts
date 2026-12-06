@@ -4,3 +4,11 @@ declare module "*.png" {
   const url: string;
   export default url;
 }
+
+// PISCO's own SHA-256 (web/sha256.mjs), which the player's worker uses too.
+declare module "*/web/sha256.mjs" {
+  export class Sha256 {
+    update(bytes: Uint8Array): this;
+    hex(): string;
+  }
+}

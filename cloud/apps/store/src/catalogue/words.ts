@@ -82,6 +82,15 @@ export const systemsOf = (apps: ReadonlyArray<CatalogueApp>): ReadonlyArray<Syst
 
 export const mb = (bytes: number): string => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
 
+// A person's file can be a cartridge of 8 KB or a disc of gigabytes.
+export const fileSize = (bytes: number): string => {
+  if (bytes < 1e6) {
+    return `${Math.ceil(bytes / 1000)} KB`;
+  }
+
+  return bytes < 1e9 ? mb(bytes) : `${(bytes / 1e9).toFixed(1)} GB`;
+};
+
 // How long something took: "1.6 s", "4 min 12 s".
 export const took = (ms: number): string => {
   const seconds = Math.round(ms / 1000);

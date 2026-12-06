@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import type { Filters } from "../src/catalogue/browse.ts";
 import { find } from "../src/catalogue/browse.ts";
 import { readIndex } from "../src/catalogue/Catalogue.ts";
-import { aboutMinutes, mb, sentence, systemOf, systemsOf } from "../src/catalogue/words.ts";
+import { aboutMinutes, fileSize, mb, sentence, systemOf, systemsOf } from "../src/catalogue/words.ts";
 import { apps, cow, maze } from "./fixture.ts";
 
 const everything: Filters = { q: "", kind: "all", type: "all", systems: [] };
@@ -88,6 +88,7 @@ describe("finding an app", () => {
 describe("the words", () => {
   it("a size, a time, a note", () => {
     assert.deepStrictEqual([mb(9_580_000), mb(58_215_165)], ["9.6 MB", "58 MB"]);
+    assert.deepStrictEqual([0, 8192, 58_215_165, 3_221_225_472].map(fileSize), ["0 KB", "9 KB", "58 MB", "3.2 GB"]);
     assert.deepStrictEqual([aboutMinutes(705), aboutMinutes(20)], ["about 12 minutes", "about a minute"]);
     assert.deepStrictEqual([sentence("into level 2"), sentence("Done.")], ["Into level 2.", "Done."]);
   });

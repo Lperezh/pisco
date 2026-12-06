@@ -60,6 +60,17 @@ describe("AppPage", () => {
     }),
   );
 
+  it.effect("your copy: a file it can name can be checked, and one it cannot is not offered", () =>
+    Effect.gen(function* () {
+      const without = yield* open(pyramid);
+      without.expect(link("Check your file")).toBeAbsent();
+
+      const inputs = pyramid.inputs.map((input) => ({ ...input, sha256: ["ab".repeat(32)] }));
+      const s = yield* open({ ...pyramid, inputs });
+      s.expect(link("Check your file")).toHaveAttribute("href", "/check");
+    }),
+  );
+
   it.effect("not ready: says so, and nobody has checked it", () =>
     Effect.gen(function* () {
       const s = yield* open(kernel);

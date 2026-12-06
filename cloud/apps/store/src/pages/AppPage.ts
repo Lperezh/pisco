@@ -172,6 +172,9 @@ const YoursPanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
       given.flatMap((input, at) => [at > 0 && " and ", ...fileName(h, input)]),
       `, PISCO checks it on your computer and builds ${app.type === "game" ? "the game" : "it"} there.`,
     ),
+    // A folder has no fingerprint to check.
+    given.some(({ kind, sha256 }) => kind === "file" && sha256 !== null) &&
+      h.a.class("button", "button--primary").attr("href", StoreRoute.Check.href()).children("Check your file"),
     app.install !== null && CommandLine(h, app.install),
     given.map((input) => {
       const get = app.get?.[input.id];

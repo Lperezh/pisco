@@ -43,6 +43,15 @@ export const ShareIcon = <M>(h: Html.H<M>) =>
 export const CheckIcon = <M>(h: Html.H<M>) =>
   icon(h).attr("stroke-width", "2.2").children(h.path.attr("d", "m5 12.5 4.5 4.5L19 7.5"));
 
+export const DropIcon = <M>(h: Html.H<M>) =>
+  icon(h)
+    .class("file-drop__icon")
+    .attr("stroke-width", "1.5")
+    .children(
+      h.path.attr("d", "M12 4v11M7.5 10.5 12 15l4.5-4.5"),
+      h.path.attr("d", "M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"),
+    );
+
 export const PlayIcon = <M>(h: Html.H<M>) =>
   h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(
     h.path.attrs({
