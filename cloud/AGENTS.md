@@ -35,7 +35,8 @@ CI=true pnpm infra:plan --stage prod   # read-only: what a deploy of prod would 
 pnpm --filter @pisco-cloud/store build # the store's pages, prerendered to apps/store/dist/
 pnpm --filter @pisco-cloud/store dev   # the store with Vite, rendered on each request
 # The store's pages are made from the site's catalogue. PISCO_SITE=<origin> takes another site's (and, in dev, its
-# player and files); PISCO_CATALOGUE=<URL or file> another index.json
+# player and files); PISCO_CATALOGUE=<URL or file> another index.json.
+# A build also asks GitHub for pisco's newest release (its tags and its files) and fails if it cannot
 ```
 
 ## Rules

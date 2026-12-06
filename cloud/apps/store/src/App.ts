@@ -7,8 +7,10 @@ import { SiteBar, SiteFoot, TabBar } from "./components/SiteBar.ts";
 import { AppPage } from "./pages/AppPage.ts";
 import { AppsPage } from "./pages/Apps.ts";
 import { CheckPage } from "./pages/Check.ts";
+import { GetPage } from "./pages/Get.ts";
 import { HomePage } from "./pages/Home.ts";
-import { NotFound, NotYet } from "./pages/NotHere.ts";
+import { NotFound } from "./pages/NotHere.ts";
+import { release } from "./release/current.ts";
 import { StoreRoute } from "./routes.ts";
 
 export const AppMessage = UiSchema.TaggedEnum({
@@ -69,7 +71,7 @@ export const App = Html.component({
           Apps: (apps) => AppsPage(h, { key: StoreRoute.printPath(apps), props: { route: apps } }),
           App: (app) => AppPage(h, { key: StoreRoute.printPath(app), props: { name: app.params.name } }),
           Check: () => CheckPage(h, { key: "check" }),
-          Get: () => NotYet(h, "Get PISCO"),
+          Get: ({ search }) => GetPage(h, { key: "get", props: { app: search.app, release } }),
           NotFound: () => NotFound(h),
         }),
       ),

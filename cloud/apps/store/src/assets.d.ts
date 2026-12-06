@@ -12,3 +12,8 @@ declare module "*/web/sha256.mjs" {
     hex(): string;
   }
 }
+
+// The release of pisco, as JSON, put here by vite.config.ts.
+interface ImportMeta {
+  readonly env: { readonly VITE_PISCO_RELEASE?: string };
+}

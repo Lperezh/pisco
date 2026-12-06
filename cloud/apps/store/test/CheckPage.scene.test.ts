@@ -71,7 +71,7 @@ describe("CheckPage", () => {
         .expect(Locator.text("PISCO builds Paint on your computer: about 12 minutes, once."))
         .toExist()
         .expect(link("Get PISCO to build it"))
-        .toHaveAttribute("href", "/get")
+        .toHaveAttribute("href", "/get?app=paint")
         .expect(link("See Paint’s page"))
         .toHaveAttribute("href", "/apps/paint");
     }),

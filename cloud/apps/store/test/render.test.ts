@@ -25,14 +25,6 @@ describe("the prerendered page", () => {
     }),
   );
 
-  it.effect("a page not built yet says so, under its own title", () =>
-    Effect.gen(function* () {
-      const page = yield* render(StoreRoute.Get());
-      assert.include(page.html, "This page is not here yet.");
-      assert.include(page.head, "Get PISCO · PISCO");
-    }),
-  );
-
   it.effect("the file check lists the files it knows, without a script", () =>
     Effect.gen(function* () {
       const page = yield* render(StoreRoute.Check());

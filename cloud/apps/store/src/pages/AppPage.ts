@@ -25,6 +25,8 @@ import { CheckIcon } from "../components/icons.ts";
 import { KindBadge, LevelMeter, SystemDot } from "../components/marks.ts";
 import { Poster } from "../components/Poster.ts";
 import { Player } from "../player/Player.ts";
+import { release } from "../release/current.ts";
+import { startLine } from "../release/release.ts";
 import { StoreRoute } from "../routes.ts";
 import { NotFound, Unreadable } from "./NotHere.ts";
 
@@ -32,7 +34,7 @@ const repository = "https://github.com/Yhozen/pisco";
 
 // What the bar under the picture says of an app that does not start here.
 const barWords: Record<Exclude<Kind, "here">, string> = {
-  free: "Built on your computer, then it plays here or in its own window",
+  free: "Built on your computer, once",
   yours: "Built from your copy, on your computer",
   later: KINDS.later.what,
 };
@@ -69,12 +71,16 @@ const fileName = <M>(h: Html.H<M>, { file, size }: Input) => [
   size !== null && ` (${mb(size)})`,
 ];
 
-const GetPisco = <M>(h: Html.H<M>) =>
-  h.a.class("t-small").attr("href", StoreRoute.Get.href()).children("Get PISCO: one line in a terminal");
+const GetPisco = <M>(h: Html.H<M>, app: CatalogueApp) =>
+  h.a
+    .class("t-small")
+    .attr("href", StoreRoute.Get.href({ search: { app: app.name } }))
+    .children("Get PISCO: one line in a terminal");
 
 const HerePanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
   const { download, measured } = app;
   const first = measured?.first_seconds ?? null;
+  const start = startLine(release, app);
 
   return [
     h.div
@@ -118,8 +124,8 @@ const HerePanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
         h.h2("On your computer"),
         h.p("With PISCO installed, it runs without this site, and keeps its saves in a folder of yours."),
         app.install !== null && CommandLine(h, app.install),
-        CommandLine(h, `pisco open ${app.name}`),
-        GetPisco(h),
+        start !== null && CommandLine(h, start),
+        GetPisco(h, app),
       ),
   ];
 };
@@ -150,7 +156,7 @@ const FreePanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
     ),
     h.a
       .class("button", "button--power", "button--lg")
-      .attr("href", StoreRoute.Get.href())
+      .attr("href", StoreRoute.Get.href({ search: { app: app.name } }))
       .children(`Get ${app.title} with PISCO`),
     app.install !== null && CommandLine(h, app.install),
     pages.map((page) =>
@@ -190,7 +196,7 @@ const YoursPanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
           )
       );
     }),
-    GetPisco(h),
+    GetPisco(h, app),
   );
 };
 

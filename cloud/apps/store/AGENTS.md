@@ -2,9 +2,10 @@
 # Notes for agents: the store's frontend
 
 This folder is PISCO's store: the catalogue and the apps that run from a link on the web, and a person's library
-when PISCO serves it from their computer. S0 to S3 are built: the frame, the catalogue, the apps' pages, the home
-page with the player (`src/player/`), and the check of a person's file (`src/file/`). [PLAN.md](PLAN.md) says what waits for what, the order, and the skills to have;
-read it first. The design is decided: [docs/design/store.md](../../../docs/design/store.md) and the mocks beside it,
+when PISCO serves it from their computer. S0 to S4 are built: the frame, the catalogue, the apps' pages, the home
+page with the player (`src/player/`), the check of a person's file (`src/file/`), and "Get PISCO" with the release it
+installs (`src/release/`) and the PISCO it finds on the computer (`src/local/`). [PLAN.md](PLAN.md) says what waits
+for what, the order, and the skills to have; read it first. The design is decided: [docs/design/store.md](../../../docs/design/store.md) and the mocks beside it,
 direction "Index".
 
 ## Learning more about Effect

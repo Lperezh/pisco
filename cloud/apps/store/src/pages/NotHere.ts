@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A page the store links to but has not built yet, and an address it does not know.
+// An address the store does not know, and a catalogue it cannot read.
 import type { Html } from "effect/ui/html";
 import { StoreRoute } from "../routes.ts";
-
-export const NotYet = <M>(h: Html.H<M>, title: string) =>
-  h.section
-    .class("section")
-    .children(h.h1.class("t-title").children(title), h.p.class("t-lede").children("This page is not here yet."));
 
 export const NotFound = <M>(h: Html.H<M>) =>
   h.section

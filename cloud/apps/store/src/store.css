@@ -6,6 +6,7 @@
 @import "./pages/apps.css";
 @import "./pages/app.css";
 @import "./pages/check.css";
+@import "./pages/get.css";
 
 /* The mock has this one inline (docs/design/store/store.js, siteFoot). */
 .site-foot__grid > p:first-child {

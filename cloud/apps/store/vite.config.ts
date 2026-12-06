@@ -2,6 +2,7 @@
 import { plugin } from "effect/ui/html/HtmlServerVite";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite-plus";
+import { readRelease } from "./src/release/read.ts";
 
 // The mocks' CSS and the logo live outside this package (docs/), and are read from there, unchanged.
 const repository = fileURLToPath(new URL("../../..", import.meta.url));
@@ -25,8 +26,24 @@ const headers = {
   "Cross-Origin-Resource-Policy": "same-origin",
 };
 
-export default defineConfig({
+// A build needs the release (the page that installs it would have no line to show); a development server can do without.
+const releaseFor = async (command: "build" | "serve") => {
+  try {
+    return await readRelease();
+  } catch (error) {
+    if (command === "build") {
+      throw error;
+    }
+
+    process.stderr.write(`the release of pisco was not read: ${String(error)}\n`);
+
+    return null;
+  }
+};
+
+export default defineConfig(async ({ command }) => ({
+  define: { "import.meta.env.VITE_PISCO_RELEASE": JSON.stringify(JSON.stringify(await releaseFor(command))) },
   plugins: [plugin({ entry: "/src/entry.server.ts" })],
   server: { fs: { allow: [repository] }, headers, proxy: fromSite },
   preview: { headers, proxy: fromSite },
-});
+}));

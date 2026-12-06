@@ -344,13 +344,14 @@ export const PlayerNoDeps = Html.component({
                 h.span.class("t-label").children(missing[what].label),
                 h.h3(missing[what].title(app)),
                 h.p(missing[what].what),
-                h.div
-                  .class("row")
-                  .children(
-                    recording !== null &&
-                      button(PlayerMessage.ClickedRecording(), "button--power").children("Watch a recording"),
-                    h.a.class("button").attr("href", StoreRoute.Get.href()).children("Run it on your computer"),
-                  ),
+                h.div.class("row").children(
+                  recording !== null &&
+                    button(PlayerMessage.ClickedRecording(), "button--power").children("Watch a recording"),
+                  h.a
+                    .class("button")
+                    .attr("href", StoreRoute.Get.href({ search: { app: h.props.app.name } }))
+                    .children("Run it on your computer"),
+                ),
               ),
           ),
       });

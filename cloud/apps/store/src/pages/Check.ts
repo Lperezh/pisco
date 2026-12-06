@@ -57,7 +57,6 @@ const askFor = ({ hex, name, size }: ReadOf): string =>
 const Yes = <M>(h: Html.H<M>, { app, input }: Known, { hex, size }: ReadOf) => {
   const free = kindOf(app) === "free";
   const others = app.inputs.filter(({ how, id }) => how === "yours" && id !== input.id);
-  const runs = app.type === "game" ? "plays" : "runs";
 
   return h.article
     .key("yes")
@@ -97,13 +96,14 @@ const Yes = <M>(h: Html.H<M>, { app, input }: Known, { hex, size }: ReadOf) => {
                       `PISCO builds ${app.title} on your computer${app.build === null ? "" : `: ${aboutMinutes(app.build.seconds)}`}, once.`,
                     ),
                   ),
-                h.li
-                  .key("then")
-                  .children(h.span(`Then it ${runs} in your browser, or in PISCO’s own window, without the file.`)),
+                h.li.key("then").children(h.span("Once it is built, it does not need the file.")),
               ),
         h.div.class("row").children(
           kindOf(app) !== "later" &&
-            h.a.class("button", "button--power").attr("href", StoreRoute.Get.href()).children("Get PISCO to build it"),
+            h.a
+              .class("button", "button--power")
+              .attr("href", StoreRoute.Get.href({ search: { app: app.name } }))
+              .children("Get PISCO to build it"),
           h.a
             .class("button")
             .attr("href", StoreRoute.App.href({ params: { name: app.name } }))
