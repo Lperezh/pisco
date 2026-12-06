@@ -37,21 +37,22 @@ export const SiteBar = <M>(h: Html.H<M>, current: Tag) =>
         .class("site-nav")
         .attr("aria-label", "Main")
         .children(...links(h, current)),
-      h.div
-        .class("site-bar__end")
-        .children(
-          h.span
-            .class("place")
-            .attr("data-place", "web")
-            .attr("title", "The store on the web: nothing is installed")
-            .children("On the web"),
-          h.a
-            .class("button", "button--quiet", "button--icon")
-            .attr("href", `${StoreRoute.Apps.href()}#search`)
-            .attr("aria-label", "Search apps")
-            .children(SearchIcon(h)),
-          ThemeSwitch(h, { key: "theme" }),
-        ),
+      h.div.class("site-bar__end").children(
+        h.span
+          .class("place")
+          .attr("data-place", "web")
+          .attr("title", "The store on the web: nothing is installed")
+          .children("On the web"),
+        // The browser follows this one itself ("external"): it focuses the box the address names, which is in the
+        // page's HTML. The router would only scroll to it when the page is already shown.
+        h.a
+          .class("button", "button--quiet", "button--icon")
+          .attr("rel", "external")
+          .attr("href", `${StoreRoute.Apps.href()}#search`)
+          .attr("aria-label", "Search apps")
+          .children(SearchIcon(h)),
+        ThemeSwitch(h, { key: "theme" }),
+      ),
     ),
   );
 

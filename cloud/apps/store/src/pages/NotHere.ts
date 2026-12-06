@@ -15,3 +15,6 @@ export const NotFound = <M>(h: Html.H<M>) =>
       h.h1.class("t-title").children("Nothing at this address"),
       h.p.class("t-lede").children(h.a.attr("href", StoreRoute.Home.href()).children("Back to the home page")),
     );
+
+export const Unreadable = <M>(h: Html.H<M>) =>
+  h.p.class("empty").attr("role", "alert").children("The catalogue could not be read. Reload the page to try again.");

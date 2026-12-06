@@ -2,7 +2,7 @@
 # Notes for agents: the store's frontend
 
 This folder is PISCO's store: the catalogue and the apps that run from a link on the web, and a person's library
-when PISCO serves it from their computer. It is not built yet. [PLAN.md](PLAN.md) says what waits for what, the
+when PISCO serves it from their computer. S0 and S1 are built: the frame, the catalogue and the apps' pages. [PLAN.md](PLAN.md) says what waits for what, the
 order, and the skills to have; read it first. The design is decided: [docs/design/store.md](../../../docs/design/store.md)
 and the mocks beside it, direction "Index".
 

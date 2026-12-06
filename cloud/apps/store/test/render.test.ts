@@ -6,10 +6,11 @@ import { Router } from "effect/ui";
 import { HtmlServer } from "effect/ui/html";
 import { App } from "../src/App.ts";
 import { StoreRoute } from "../src/routes.ts";
+import { CatalogueFixture } from "./fixture.ts";
 
 const render = (route: StoreRoute) =>
   HtmlServer.renderToHtml(App, { route }, { static: true }).pipe(
-    Effect.provide(Router.memory({ routes: StoreRoute, url: StoreRoute.print(route) })),
+    Effect.provide([Router.memory({ routes: StoreRoute, url: StoreRoute.print(route) }), CatalogueFixture]),
   );
 
 describe("the prerendered page", () => {
@@ -29,6 +30,18 @@ describe("the prerendered page", () => {
       const page = yield* render(StoreRoute.Check());
       assert.include(page.html, "This page is not here yet.");
       assert.include(page.head, "Do you have the file? · PISCO");
+    }),
+  );
+
+  it.effect("the catalogue and an app's page are whole without a script", () =>
+    Effect.gen(function* () {
+      const list = yield* render(StoreRoute.Apps());
+      assert.include(list.html, '<a href="/apps/maze">Maze</a>');
+      assert.include(list.head, "<title data-eui>Apps · PISCO</title>");
+
+      const app = yield* render(StoreRoute.App({ params: { name: "paint" } }));
+      assert.include(app.html, "Free from The School");
+      assert.include(app.head, "<title data-eui>Paint · PISCO</title>");
     }),
   );
 });

@@ -27,3 +27,26 @@ export const SunIcon = <M>(h: Html.H<M>) =>
 
 export const MoonIcon = <M>(h: Html.H<M>) =>
   icon(h).children(h.path.attr("d", "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"));
+
+export const CopyIcon = <M>(h: Html.H<M>) =>
+  icon(h).children(
+    h.rect.attrs({ x: "9", y: "9", width: "11", height: "11", rx: "2" }),
+    h.path.attr("d", "M5 15V5a2 2 0 0 1 2-2h8"),
+  );
+
+export const ShareIcon = <M>(h: Html.H<M>) =>
+  icon(h).children(
+    h.path.attr("d", "M12 15V3M7.5 7.5 12 3l4.5 4.5"),
+    h.path.attr("d", "M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"),
+  );
+
+export const CheckIcon = <M>(h: Html.H<M>) =>
+  icon(h).attr("stroke-width", "2.2").children(h.path.attr("d", "m5 12.5 4.5 4.5L19 7.5"));
+
+export const PlayIcon = <M>(h: Html.H<M>) =>
+  h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(
+    h.path.attrs({
+      d: "M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z",
+      fill: "currentColor",
+    }),
+  );
