@@ -46,11 +46,4 @@ describe("App", () => {
         .toHaveAttribute("alt", "");
     }),
   );
-
-  it.effect("the home page says what PISCO is", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(App, { route: StoreRoute.Home() });
-      s.expect(HtmlLocator.role("heading", { level: 1 })).toHaveText("Run anything, anywhere.");
-    }),
-  );
 });

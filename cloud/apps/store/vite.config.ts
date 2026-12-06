@@ -17,8 +17,16 @@ const fromSite = Object.fromEntries(
   ]),
 );
 
+// The site's own headers (apps/site/src/respond.ts): an app in its frame shares memory only if the page around it is
+// isolated too.
+const headers = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
+
 export default defineConfig({
   plugins: [plugin({ entry: "/src/entry.server.ts" })],
-  server: { fs: { allow: [repository] }, proxy: fromSite },
-  preview: { proxy: fromSite },
+  server: { fs: { allow: [repository] }, headers, proxy: fromSite },
+  preview: { headers, proxy: fromSite },
 });

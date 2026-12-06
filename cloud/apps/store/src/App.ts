@@ -6,7 +6,7 @@ import { Html, HtmlHead } from "effect/ui/html";
 import { SiteBar, SiteFoot, TabBar } from "./components/SiteBar.ts";
 import { AppPage } from "./pages/AppPage.ts";
 import { AppsPage } from "./pages/Apps.ts";
-import { Home } from "./pages/Home.ts";
+import { HomePage } from "./pages/Home.ts";
 import { NotFound, NotYet } from "./pages/NotHere.ts";
 import { StoreRoute } from "./routes.ts";
 
@@ -63,7 +63,7 @@ export const App = Html.component({
       SiteBar(h, sections[route._tag]),
       h.main.class("page").children(
         StoreRoute.match(route, {
-          Home: () => Home(h),
+          Home: () => HomePage(h, { key: "home" }),
           // Keyed by the path alone: what is typed in the search changes the address, and the page must stay.
           Apps: (apps) => AppsPage(h, { key: StoreRoute.printPath(apps), props: { route: apps } }),
           App: (app) => AppPage(h, { key: StoreRoute.printPath(app), props: { name: app.params.name } }),

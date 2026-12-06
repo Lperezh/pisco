@@ -60,7 +60,7 @@ export const maze: CatalogueApp = {
   needs_gpu: true,
   checked: checked("starts"),
   download: { bytes: 31_337_000, gzip: 11_000_000, files: 12 },
-  media: { poster: "/media/maze/1.0.0/poster.png" },
+  media: { poster: "/media/maze/1.0.0/poster.png", recording: "/media/maze/1.0.0/recording.mp4" },
   play: "/play/1.0.0/?app=maze&needs=webgpu",
 };
 

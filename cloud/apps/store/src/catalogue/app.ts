@@ -62,7 +62,7 @@ export const CatalogueApp = Schema.Struct({
     }),
   ),
   download: Schema.NullOr(Schema.Struct({ bytes: Schema.Number, gzip: Schema.Number, files: Schema.Number })),
-  media: Schema.NullOr(Schema.Struct({ poster: Text })),
+  media: Schema.NullOr(Schema.Struct({ poster: Text, recording: Text })),
   play: Text,
 });
 

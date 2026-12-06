@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A button that copies a line, or the page's address, and says whether it did.
+// A button that copies a text, or a page's address, and says whether it did.
 import { Effect, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { CopyIcon, ShareIcon } from "./icons.ts";
 
-// A page is made before its site is known, so its address is asked of the browser at the click.
-export const Copied = UiSchema.TaggedEnum({ Text: { text: Schema.String }, PageAddress: {} });
+// A page is made before its site is known, so an address is completed at the click.
+export const Copied = UiSchema.TaggedEnum({ Text: { text: Schema.String }, Address: { path: Schema.String } });
 
 export const CopyButtonMessage = UiSchema.TaggedEnum({
   ClickedCopy: {},
@@ -24,7 +24,7 @@ export class CopyToClipboard extends Command.Service<CopyToClipboard>()("store/C
       navigator.clipboard.writeText(
         Copied.match(what, {
           Text: ({ text }) => text,
-          PageAddress: () => `${location.origin}${location.pathname}`,
+          Address: ({ path }) => new URL(path, location.origin).href,
         }),
       ),
     ).pipe(
@@ -61,7 +61,7 @@ export const CopyButtonNoDeps = Html.component({
       .attr("type", "button")
       .on("click", CopyButtonMessage.ClickedCopy())
       .children(
-        Copied.match(h.props.what, { Text: () => CopyIcon(h), PageAddress: () => ShareIcon(h) }),
+        Copied.match(h.props.what, { Text: () => CopyIcon(h), Address: () => ShareIcon(h) }),
         h.span.attr("aria-live", "polite").children(words[notice]),
       );
   },

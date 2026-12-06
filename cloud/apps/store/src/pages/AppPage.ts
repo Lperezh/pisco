@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // An app's page, as docs/design/store/app.html draws it. Every fact on it is the catalogue's: one it does not have is
-// left out. Until the Player lands (PLAN.md, S2) the start button opens the player's own page.
+// left out.
 import { Match, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import type { View } from "effect/ui";
@@ -21,9 +21,10 @@ import {
   verbOf,
 } from "../catalogue/words.ts";
 import { CommandLine, Copied, CopyButton } from "../components/CopyButton.ts";
-import { CheckIcon, PlayIcon } from "../components/icons.ts";
+import { CheckIcon } from "../components/icons.ts";
 import { KindBadge, LevelMeter, SystemDot } from "../components/marks.ts";
 import { Poster } from "../components/Poster.ts";
+import { Player } from "../player/Player.ts";
 import { StoreRoute } from "../routes.ts";
 import { NotFound, Unreadable } from "./NotHere.ts";
 
@@ -38,31 +39,26 @@ const barWords: Record<Exclude<Kind, "here">, string> = {
 
 const Stage = <M>(h: Html.H<M>, app: CatalogueApp) => {
   const kind = kindOf(app);
-  const start = `${verbOf(app)} ${app.title}`;
 
-  return h.div.class("stage").children(
-    h.div.class("stage__screen").children(
-      Poster(h, app),
-      app.play !== null && [
-        h.div.class("scrim"),
-        h.div.class("start").children(
-          // The player is a page of the site, not one of the store's: "external" keeps the router off it.
-          h.a
-            .class("start__button")
-            .attrs({ href: app.play, rel: "external", "aria-label": start })
-            .children(PlayIcon(h)),
-          h.span.class("start__label").attr("aria-hidden", "true").children(start),
-          app.download !== null && h.span.class("start__note").children(mb(app.download.bytes)),
-        ),
-      ],
-    ),
-    h.div
-      .class("stage__bar")
-      .children(
-        h.span.class("stage__status").children(h.span.class("light"), kind === "here" ? app.title : barWords[kind]),
-        kind === "here" && SystemDot(h, app),
-      ),
-  );
+  return h.section
+    .class("stage")
+    .attr("aria-label", app.title)
+    .children(
+      app.play === null
+        ? [
+            h.div.key("screen").class("stage__screen").children(Poster(h, app)),
+            h.div
+              .key("bar")
+              .class("stage__bar")
+              .children(
+                h.span
+                  .class("stage__status")
+                  .children(h.span.class("light"), kind === "here" ? app.title : barWords[kind]),
+                kind === "here" && SystemDot(h, app),
+              ),
+          ]
+        : Player(h, { key: "player", props: { app, play: app.play } }),
+    );
 };
 
 const bigNumber = <M>(h: Html.H<M>, label: string, value: string) =>
@@ -107,7 +103,13 @@ const HerePanel = <M>(h: Html.H<M>, app: CatalogueApp) => {
             ),
         download !== null &&
           h.p.class("t-small", "muted").children(`Sent compressed, the download is ${mb(download.gzip)}.`),
-        CopyButton(h, { key: "share", props: { label: "Copy the link to share", what: Copied.PageAddress() } }),
+        CopyButton(h, {
+          key: "share",
+          props: {
+            label: "Copy the link to share",
+            what: Copied.Address({ path: StoreRoute.App.href({ params: { name: app.name } }) }),
+          },
+        }),
       ),
     h.div
       .key("computer")

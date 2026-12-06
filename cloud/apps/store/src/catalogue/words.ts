@@ -82,6 +82,13 @@ export const systemsOf = (apps: ReadonlyArray<CatalogueApp>): ReadonlyArray<Syst
 
 export const mb = (bytes: number): string => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
 
+// How long something took: "1.6 s", "4 min 12 s".
+export const took = (ms: number): string => {
+  const seconds = Math.round(ms / 1000);
+
+  return ms < 59_950 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+};
+
 const minutes = (seconds: number): number => Math.max(1, Math.round(seconds / 60));
 
 export const shortMinutes = (seconds: number): string => `~${minutes(seconds)} min`;

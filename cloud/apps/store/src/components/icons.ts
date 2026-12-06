@@ -50,3 +50,24 @@ export const PlayIcon = <M>(h: Html.H<M>) =>
       fill: "currentColor",
     }),
   );
+
+export const RestartIcon = <M>(h: Html.H<M>) =>
+  icon(h).children(h.path.attr("d", "M4 12a8 8 0 1 0 2.4-5.7L4 8.5"), h.path.attr("d", "M4 4v4.5h4.5"));
+
+export const FullScreenIcon = <M>(h: Html.H<M>) =>
+  icon(h).children(h.path.attr("d", "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"));
+
+export const StopIcon = <M>(h: Html.H<M>) =>
+  icon(h).children(h.rect.attrs({ x: "6", y: "6", width: "12", height: "12", rx: "1.5" }));
+
+export const KeyboardIcon = <M>(h: Html.H<M>) =>
+  icon(h).children(
+    h.rect.attrs({ x: "2.5", y: "6", width: "19", height: "12", rx: "2" }),
+    h.path.attr("d", "M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"),
+  );
+
+export const ShieldIcon = <M>(h: Html.H<M>) =>
+  icon(h).children(
+    h.path.attr("d", "M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6z"),
+    h.path.attr("d", "m9 12 2 2 4-4"),
+  );

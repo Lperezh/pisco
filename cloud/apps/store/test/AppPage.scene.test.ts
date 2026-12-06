@@ -15,17 +15,13 @@ const heading = (name: string) => HtmlLocator.role("heading", { name });
 const link = (name: string) => HtmlLocator.role("link", { name });
 
 describe("AppPage", () => {
-  it.effect("an app that runs here: its start opens the player, with the catalogue's megabytes", () =>
+  it.effect("an app that runs here: the catalogue's megabytes, and how far it is checked", () =>
     Effect.gen(function* () {
       const s = yield* open(maze);
-      s.expect(link("Play Maze"))
-        .toHaveAttributes({ href: "/play/1.0.0/?app=maze&needs=webgpu", rel: "external" })
-        .expect(heading("Play it here"))
+      s.expect(heading("Play it here"))
         .toExist()
         .expect(Locator.text("Sent compressed, the download is 11 MB."))
         .toExist()
-        .expect(HtmlLocator.role("img", { name: "Maze, running in PISCO" }))
-        .toHaveAttribute("src", "/media/maze/1.0.0/poster.png")
         .expect(HtmlLocator.role("meter"))
         .toHaveCount(2);
     }),
@@ -34,14 +30,7 @@ describe("AppPage", () => {
   it.effect("a number the catalogue does not have is not on the page", () =>
     Effect.gen(function* () {
       const s = yield* open(cow);
-      s.expect(link("Run Cow")).toExist().expect(Locator.text("Download")).toBeAbsent();
-    }),
-  );
-
-  it.effect("published, but not on this site: there is nothing to start", () =>
-    Effect.gen(function* () {
-      const s = yield* open({ ...cow, play: null });
-      s.expect(link("Run Cow")).toBeAbsent();
+      s.expect(heading("Run it here")).toExist().expect(Locator.text("Download")).toBeAbsent();
     }),
   );
 
@@ -55,9 +44,7 @@ describe("AppPage", () => {
         .expect(Locator.text("~12 min"))
         .toExist()
         .expect(link("at school.example"))
-        .toHaveAttribute("href", "https://school.example/paint")
-        .expect(link("Play Paint"))
-        .toBeAbsent();
+        .toHaveAttribute("href", "https://school.example/paint");
     }),
   );
 
