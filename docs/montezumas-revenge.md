@@ -143,6 +143,10 @@ Each milestone is one pull request (rule 6). The working branch is `atari`; a mi
 
 ## Progress
 
+- **E5, in part**: `recipes/montezumas-revenge-800xl/`, built by `pisco build` FROM `base/atari-800xl:1` (the platform
+  now goes to the lifter for the 800XL too); the image's config conforms (`tools/check-config.mjs`), and it runs in
+  Node (`pisco run`) and in Chrome (`?image=`). No session and no `tests/run.sh montezuma800xl` yet: there is no oracle.
+
 - **E2, E3, in part**: `rt/atari-800xl/` and `base/atari-800xl:1`, with no OS ROM (`os.c` does the reset, the NMI
   handler, SYSVBV and XITVBV). Montezuma's cartridge lifted (16 functions, about 15,000 instructions) starts and draws
   its first room, the HUD and Panama Joe, in Node and in Chrome, with POKEY's sound and the joystick. The colours are
